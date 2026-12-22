@@ -1,5 +1,4 @@
 package com.krikbuzz.live.ball;
-
 import jakarta.persistence.*;
 import java.time.Instant;
 
@@ -24,14 +23,13 @@ public class Ball {
     @Column(length=500) private String commentary;
     @Column(name="created_at", nullable=false, updatable=false) private Instant createdAt;
     protected Ball() {}
-    public Ball(String matchId, long seq, int cycle, int innings, int overNo, int legalBallNo,
-                String batter, String bowler, int runsBat, String extraType, int extraRuns,
-                boolean legal, boolean wicket, String wicketType) {
-        this.matchId=matchId; this.seq=seq; this.cycle=cycle; this.innings=innings; this.overNo=overNo;
-        this.legalBallNo=legalBallNo; this.batter=batter; this.bowler=bowler; this.runsBat=runsBat;
-        this.extraType=extraType; this.extraRuns=extraRuns; this.legal=legal; this.wicket=wicket; this.wicketType=wicketType;
+    public Ball(String matchId,long seq,int cycle,int innings,int overNo,int legalBallNo,String batter,String bowler,
+                int runsBat,String extraType,int extraRuns,boolean legal,boolean wicket,String wicketType) {
+        this.matchId=matchId;this.seq=seq;this.cycle=cycle;this.innings=innings;this.overNo=overNo;
+        this.legalBallNo=legalBallNo;this.batter=batter;this.bowler=bowler;this.runsBat=runsBat;
+        this.extraType=extraType;this.extraRuns=extraRuns;this.legal=legal;this.wicket=wicket;this.wicketType=wicketType;
     }
-    @PrePersist void created() { if (createdAt == null) createdAt=Instant.now(); }
+    @PrePersist void created(){if(createdAt==null)createdAt=Instant.now();}
     public Long getId(){return id;} public String getMatchId(){return matchId;} public Long getSeq(){return seq;}
     public Integer getCycle(){return cycle;} public Integer getInnings(){return innings;} public Integer getOverNo(){return overNo;}
     public Integer getLegalBallNo(){return legalBallNo;} public String getBatter(){return batter;} public String getBowler(){return bowler;}

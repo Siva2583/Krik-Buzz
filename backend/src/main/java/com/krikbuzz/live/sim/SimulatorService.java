@@ -1,13 +1,14 @@
 package com.krikbuzz.live.sim;
 import com.krikbuzz.live.ball.*;
 import com.krikbuzz.live.config.SimulatorProperties;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
+import com.krikbuzz.live.realtime.BallWebSocketHandler;
+import org.slf4j.*;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
-import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.ThreadLocalRandom;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
+import java.util.concurrent.*;
 import java.util.concurrent.locks.ReentrantLock;
 
 @Service
@@ -16,40 +17,56 @@ public class SimulatorService {
     private static final String DEMO="demo";
     private static final String[] BATTERS={"Rohit Sharma","Virat Kohli","Shubman Gill","Suryakumar Yadav"};
     private static final String[] BOWLERS={"Pat Cummins","Mitchell Starc","Josh Hazlewood"};
-    private final BallRepository repository; private final SimulatorProperties properties;
+    private final BallRepository repository; private final SimulatorProperties properties; private final BallWebSocketHandler socket;
     private final ConcurrentHashMap<String,ReentrantLock> locks=new ConcurrentHashMap<>();
-    public SimulatorService(BallRepository repository,SimulatorProperties properties){this.repository=repository;this.properties=properties;}
-
+    public SimulatorService(BallRepository repository,SimulatorProperties properties,BallWebSocketHandler socket){this.repository=repository;this.properties=properties;this.socket=socket;}
     @Scheduled(fixedDelay=3000,initialDelay=3000)
-    public void scheduledDelivery(){
-        if(!properties.isEnabled()) return;
-        try {generateNow(DEMO,1);} catch(RuntimeException e){log.error("Scheduled delivery failed for match {}",DEMO,e);}
-    }
+    public void scheduledDelivery(){if(properties.isEnabled())try{generateNow(DEMO,1);}catch(RuntimeException e){log.error("Scheduled delivery failed for {}",DEMO,e);}}
     @Transactional
     public int generateNow(String matchId,int count){
-        if(count<1||count>20) throw new IllegalArgumentException("count must be between 1 and 20");
-        ReentrantLock lock=locks.computeIfAbsent(matchId,k->new ReentrantLock());
-        lock.lock();
-        try {
-            for(int i=0;i<count;i++) createNext(matchId);
-            return count;
-        } finally {lock.unlock();}
+        if(count<1||count>20)throw new IllegalArgumentException("count must be between 1 and 20");
+        ReentrantLock lock=locks.computeIfAbsent(matchId,k->new ReentrantLock()); lock.lock();
+        // Spring commits after this method returns. Keep the lock through commit so another
+        // invocation cannot read an old max(seq) while this transaction is still uncommitted.
+        boolean transactionBound=TransactionSynchronizationManager.isSynchronizationActive();
+        if(transactionBound) TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization(){
+            @Override public void afterCompletion(int status){lock.unlock();}
+        });
+        try{return createDeliveries(matchId,count);}finally{if(!transactionBound)lock.unlock();}
+    }
+    private int createDeliveries(String matchId,int count){
+        for(int i=0;i<count;i++)createNext(matchId);
+        return count;
     }
     private void createNext(String matchId){
         Ball previous=repository.findTopByMatchIdOrderBySeqDesc(matchId).orElse(null);
         long seq=previous==null?1:previous.getSeq()+1;
-        int cycle=previous==null?1:previous.getCycle();
-        int innings=previous==null?1:previous.getInnings();
-        int legalBallNo=previous==null?0:previous.getLegalBallNo();
-        int overNo=previous==null?0:previous.getOverNo();
-        // Day 1 simulator v1: legal deliveries only. Day 2 expands extras/innings rules.
-        legalBallNo++;
-        if(legalBallNo>6){overNo++;legalBallNo=1;}
-        int[] outcomes={0,1,1,2,3,4,6};
-        int runs=outcomes[ThreadLocalRandom.current().nextInt(outcomes.length)];
-        Ball ball=new Ball(matchId,seq,cycle,innings,overNo,legalBallNo,
-                BATTERS[ThreadLocalRandom.current().nextInt(BATTERS.length)],
-                BOWLERS[ThreadLocalRandom.current().nextInt(BOWLERS.length)],runs,null,0,true,false,null);
-        repository.saveAndFlush(ball);
+        int cycle=previous==null?1:previous.getCycle(); int innings=previous==null?1:previous.getInnings();
+        if(previous!=null && inningsComplete(matchId,cycle,innings)){
+            if(innings==1) innings=2; else {cycle++;innings=1;}
+        }
+        int overNo=0,legalBallNo=0;
+        if(previous!=null && previous.getCycle()==cycle && previous.getInnings()==innings){
+            overNo=previous.getOverNo();legalBallNo=previous.getLegalBallNo();
+            // Once six legal balls are complete, the next delivery (including a wide/no-ball) belongs to the next over.
+            if(legalBallNo>=6){overNo++;legalBallNo=0;}
+        }
+        int[] event={0,1,2,3,4,5,6,7,8,9}; int outcome=event[ThreadLocalRandom.current().nextInt(event.length)];
+        int bat=0,extras=0;String extraType=null;boolean legal=true,wicket=false;String wicketType=null;
+        if(outcome==7){extraType="WIDE";extras=1;legal=false;}
+        else if(outcome==8){extraType="NO_BALL";extras=1;legal=false;bat=ThreadLocalRandom.current().nextInt(0,3)*2;}
+        else if(outcome==9){extraType="BYE";extras=1+ThreadLocalRandom.current().nextInt(3);}
+        else {bat=outcome;if(outcome==0 && ThreadLocalRandom.current().nextInt(8)==0){wicket=true;wicketType="BOWLED";}}
+        if(legal){legalBallNo++;if(legalBallNo>6){overNo++;legalBallNo=1;}}
+        Ball ball=repository.saveAndFlush(new Ball(matchId,seq,cycle,innings,overNo,legalBallNo,
+                BATTERS[ThreadLocalRandom.current().nextInt(BATTERS.length)],BOWLERS[ThreadLocalRandom.current().nextInt(BOWLERS.length)],
+                bat,extraType,extras,legal,wicket,wicketType));
+        if(TransactionSynchronizationManager.isSynchronizationActive()) TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization(){
+            @Override public void afterCommit(){socket.broadcastBall(ball);}
+        });
+    }
+    private boolean inningsComplete(String matchId,int cycle,int innings){
+        return repository.countByMatchIdAndCycleAndInningsAndLegalTrue(matchId,cycle,innings)>=120
+                || repository.countByMatchIdAndCycleAndInningsAndWicketTrue(matchId,cycle,innings)>=10;
     }
 }
