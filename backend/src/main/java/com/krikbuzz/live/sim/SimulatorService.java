@@ -18,21 +18,17 @@ public class SimulatorService {
     private static final String[] BATTERS={"Rohit Sharma","Virat Kohli","Shubman Gill","Suryakumar Yadav"};
     private static final String[] BOWLERS={"Pat Cummins","Mitchell Starc","Josh Hazlewood"};
     private final BallRepository repository; private final SimulatorProperties properties; private final BallWebSocketHandler socket;
-    private final ConcurrentHashMap<String,ReentrantLock> locks=new ConcurrentHashMap<>();
-    public SimulatorService(BallRepository repository,SimulatorProperties properties,BallWebSocketHandler socket){this.repository=repository;this.properties=properties;this.socket=socket;}
+    private final MatchLockRegistry locks; private final com.krikbuzz.live.prediction.PredictionService predictionService;
+    public SimulatorService(BallRepository repository,SimulatorProperties properties,BallWebSocketHandler socket,MatchLockRegistry locks,com.krikbuzz.live.prediction.PredictionService predictionService){this.repository=repository;this.properties=properties;this.socket=socket;this.locks=locks;this.predictionService=predictionService;}
     @Scheduled(fixedDelay=3000,initialDelay=3000)
     public void scheduledDelivery(){if(properties.isEnabled())try{generateNow(DEMO,1);}catch(RuntimeException e){log.error("Scheduled delivery failed for {}",DEMO,e);}}
     @Transactional
     public int generateNow(String matchId,int count){
         if(count<1||count>20)throw new IllegalArgumentException("count must be between 1 and 20");
-        ReentrantLock lock=locks.computeIfAbsent(matchId,k->new ReentrantLock()); lock.lock();
+        ReentrantLock lock=locks.lockFor(matchId); lock.lock();
         // Spring commits after this method returns. Keep the lock through commit so another
         // invocation cannot read an old max(seq) while this transaction is still uncommitted.
-        boolean transactionBound=TransactionSynchronizationManager.isSynchronizationActive();
-        if(transactionBound) TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization(){
-            @Override public void afterCompletion(int status){lock.unlock();}
-        });
-        try{return createDeliveries(matchId,count);}finally{if(!transactionBound)lock.unlock();}
+        try{return createDeliveries(matchId,count);}finally{locks.releaseAfterTransaction(lock);}
     }
     private int createDeliveries(String matchId,int count){
         for(int i=0;i<count;i++)createNext(matchId);
@@ -64,6 +60,7 @@ public class SimulatorService {
         if(TransactionSynchronizationManager.isSynchronizationActive()) TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization(){
             @Override public void afterCommit(){socket.broadcastBall(ball);}
         });
+        predictionService.scoreCompletedOver(ball);
     }
     private boolean inningsComplete(String matchId,int cycle,int innings){
         return repository.countByMatchIdAndCycleAndInningsAndLegalTrue(matchId,cycle,innings)>=120

@@ -10,4 +10,5 @@ public interface BallRepository extends JpaRepository<Ball, Long> {
     long countByMatchIdAndCycleAndInningsAndLegalTrue(String matchId, int cycle, int innings);
     long countByMatchIdAndCycleAndInningsAndWicketTrue(String matchId, int cycle, int innings);
     long countByMatchIdAndCycleAndInningsAndLegalTrueAndOverNo(String matchId, int cycle, int innings, int overNo);
+    List<Ball> findByMatchIdAndCycleAndInningsAndOverNoOrderBySeqAsc(String matchId,int cycle,int innings,int overNo);
 }

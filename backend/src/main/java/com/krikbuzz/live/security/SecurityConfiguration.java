@@ -4,6 +4,7 @@ import jakarta.servlet.http.HttpServletResponse;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.http.MediaType;
+import org.springframework.http.HttpMethod;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.http.SessionCreationPolicy;
 import org.springframework.security.web.SecurityFilterChain;
@@ -18,6 +19,7 @@ public class SecurityConfiguration {
                 .exceptionHandling(e->e.authenticationEntryPoint((req,res,ex)->writeError(res,mapper,401,"Unauthorized","Authentication required"))
                         .accessDeniedHandler((req,res,ex)->writeError(res,mapper,403,"Forbidden","Insufficient role")))
                 .authorizeHttpRequests(a->a.requestMatchers("/api/health","/api/auth/**","/api/matches","/api/matches/*/balls","/ws/**").permitAll()
+                        .requestMatchers(HttpMethod.GET,"/api/matches/*","/api/matches/*/leaderboard","/api/matches/*/chat").permitAll()
                         .requestMatchers("/api/matches/*/simulate").hasRole("ADMIN")
                         .anyRequest().authenticated())
                 .addFilterBefore(jwtFilter, UsernamePasswordAuthenticationFilter.class).build();
