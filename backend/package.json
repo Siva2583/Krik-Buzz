@@ -1,8 +1,0 @@
-{
-  "name": "krikbuzz-live-ws-check",
-  "private": true,
-  "version": "1.0.0",
-  "description": "Day 2 WebSocket multi-client and reconnect smoke test",
-  "scripts": {"ws:check": "node scripts/ws-load-test.js"},
-  "dependencies": {"ws": "^8.18.0"}
-}
