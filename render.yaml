@@ -1,0 +1,53 @@
+services:
+  - type: web
+    name: krikbuzz-live
+    runtime: docker
+    region: ohio
+    dockerfilePath: ./Dockerfile
+    dockerContext: .
+    healthCheckPath: /api/health
+    envVars:
+      - key: DATABASE_URL
+        sync: false
+      - key: DATABASE_USERNAME
+        sync: false
+      - key: DATABASE_PASSWORD
+        sync: false
+
+      - key: JWT_SECRET
+        generateValue: true
+      - key: ADMIN_EMAIL
+        sync: false
+      - key: ADMIN_PASSWORD
+        sync: false
+      - key: ADMIN_NAME
+        value: Krikbuzz Admin
+      - key: SIMULATOR_ENABLED
+        value: "true"
+
+      - key: REDIS_ENABLED
+        value: "true"
+      - key: REDIS_HOST
+        value: loyal-serval-211175.upstash.io
+      - key: REDIS_PORT
+        value: "6379"
+      - key: REDIS_USERNAME
+        value: default
+      - key: REDIS_PASSWORD
+        sync: false
+      - key: REDIS_SSL_ENABLED
+        value: "true"
+
+      - key: KAFKA_CHAT_ENABLED
+        value: "true"
+      - key: KAFKA_BOOTSTRAP_SERVERS
+        value: krikbuzz.eu.cluster.ntail.io:9092
+      - key: KAFKA_SECURITY_PROTOCOL
+        value: SASL_SSL
+      - key: KAFKA_SASL_MECHANISM
+        value: PLAIN
+      - key: KAFKA_SASL_JAAS_CONFIG
+        sync: false
+
+      - key: GROQ_API_KEY
+        sync: false

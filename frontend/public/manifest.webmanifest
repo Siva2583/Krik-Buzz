@@ -1,0 +1,12 @@
+{
+  "name": "KrikBuzz Live Cricket Centre",
+  "short_name": "KrikBuzz",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#081421",
+  "theme_color": "#081421",
+  "description": "Live cricket score, ball-by-ball updates and fan chat.",
+  "icons": [
+    { "src": "/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any maskable" }
+  ]
+}
