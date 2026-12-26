@@ -18,9 +18,13 @@ public class SecurityConfiguration {
                 .sessionManagement(s->s.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
                 .exceptionHandling(e->e.authenticationEntryPoint((req,res,ex)->writeError(res,mapper,401,"Unauthorized","Authentication required"))
                         .accessDeniedHandler((req,res,ex)->writeError(res,mapper,403,"Forbidden","Insufficient role")))
-                .authorizeHttpRequests(a->a.requestMatchers("/api/health","/api/auth/**","/api/matches","/api/matches/*/balls","/api/push/public-key","/ws/**").permitAll()
-                        .requestMatchers(HttpMethod.GET,"/api/matches/*","/api/matches/*/leaderboard","/api/matches/*/chat","/api/matches/*/summaries").permitAll()
-                        .requestMatchers(HttpMethod.POST,"/api/matches/*/ask").permitAll()
+
+                        .authorizeHttpRequests(a->a.requestMatchers(
+                                        "/", "/index.html", "/assets/**", "/icon.svg",
+                                        "/manifest.webmanifest", "/sw.js", "/favicon.ico",
+                                        "/api/health", "/api/auth/**", "/api/matches",
+                                        "/api/matches/*/balls", "/api/push/public-key", "/ws/**"
+                                ).permitAll()
                         .requestMatchers("/api/matches/*/simulate").hasRole("ADMIN")
                         .anyRequest().authenticated())
                 .addFilterBefore(jwtFilter, UsernamePasswordAuthenticationFilter.class).build();
