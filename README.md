@@ -1,80 +1,229 @@
 # Krikbuzz Live
 
-A real-time, single-match cricket centre built with Spring Boot, PostgreSQL, React/Vite, native WebSockets, Redis, and optional Kafka. The always-live demo match uses id `demo` and generates a delivery every three seconds by default.
+**A live cricket match centre with AI**
 
-This source now includes local Redis/Kafka integration, PWA/offline support, voice Ask, wicket Web Push, and innings highlights. It has not been deployed to your Render services or tested against your database, Redis, Kafka, Groq, or real push providers. Do not claim external latency/load goals are passed until the acceptance checks below are run.
+Krikbuzz Live is a mobile-first, full-stack match centre built around one requirement: when a delivery happens, every fan should see the same ball, in sequence, and be able to recover cleanly after a connection drops. The live demo match is identified by `demo` and is driven by a server-side simulator.
+
+> **Live demo:** https://krik-buzz-5rzi.onrender.com  
+> **Health check:** https://krik-buzz-5rzi.onrender.com/api/health
+
+The demo simulates India vs Australia. Simulated play is clearly a demo feed; it is not connected to an official match-data provider.
+
+## Problem statement
+
+India watches cricket on its phone. During a match, fans open the same screen at the same time: the score must update quickly, a fan who loses network must catch up without missing a ball, and the product should feel alive through commentary, predictions, chat, and match-aware answers.
+
+Krikbuzz Live brings those needs together in one real-time match centre: a live scorecard, ordered ball-by-ball feed, prediction game, leaderboard, fan chat, and **Ask the match**—with a reconnect path based on a persisted sequence number rather than trusting a socket connection to never fail.
+
+## Product overview
+
+- **Match centre:** current innings score, wickets, legal-ball overs, run rate, recent deliveries, and grouped commentary.
+- **Live transport:** REST APIs for durable reads and actions; native WebSockets for live ball and event fan-out.
+- **Catch-up:** clients reconnect with their last sequence cursor. The server replays stored deliveries in order, buffers deliveries arriving during replay, then switches the connection to live fan-out.
+- **Prediction game:** fans choose `0-5`, `6-10`, or `11+` for an upcoming over. Predictions are rejected after the over starts and can be submitted only once per fan per over.
+- **Leaderboard:** prediction points are posted after an over is scored.
+- **Fan chat:** persisted chat, per-user rate limiting, moderation, and live distribution.
+- **AI:** asynchronous ball commentary, fact-grounded Ask, and innings highlights.
+- **Bonus features:** wicket Web Push, installable PWA shell with an offline score snapshot, and browser voice input/read-aloud where supported.
 
 ## Architecture
 
+The diagram is a standalone SVG: [Open the complete system-flow diagram](docs/architecture.svg).
+
+![Krikbuzz Live architecture and event flow](docs/architecture.svg)
+
+### Event path
+
+1. The scheduled simulator creates a demo delivery about every three seconds and persists it with an increasing `seq`, cycle, innings, over, legal-ball position, run/extras and wicket facts.
+2. After the database transaction commits, the realtime layer publishes the ball. With Redis enabled, Redis Pub/Sub fans the event across application instances; otherwise, the local fan-out path serves a single instance.
+3. Connected clients receive `{ "type": "ball", "seq": N, "ball": { ... } }`. The browser merges by sequence, detects gaps, and asks the existing replay endpoint for missing records.
+4. A reconnecting WebSocket registers before replay begins. Stored balls after `since` are enqueued in order; balls arriving during replay are buffered and drained before the connection becomes live.
+5. Commentary is generated asynchronously from ball facts and never sits in the delivery transaction. Ask reads database facts first and only returns an AI answer that passes scope and numeric-grounding checks; otherwise it refuses safely.
+
+### Persistence and distribution boundaries
+
+- **PostgreSQL** is the durable source of truth for users, balls, predictions, chat, innings summaries, and push subscriptions. Flyway owns schema migrations.
+- **Redis** is optional for local/single-instance operation and required for shared fan-out, a shared chat limiter, and distributed simulator/match locks when scaling out. Redis Pub/Sub is not the replay store; reconnect replay comes from PostgreSQL.
+- **Kafka** is an optional post-commit public-chat event stream (`krikbuzz.public-chat`). It is not the ball replay store.
+- **Groq** powers model-backed commentary, moderation, Ask, and summaries when `GROQ_API_KEY` is configured. Without a key, deterministic commentary/summary fallbacks are used and Ask refuses rather than inventing match facts. The built-in abuse-term blocklist remains active without Groq.
+- **Web Push** uses VAPID application-server keys and the browser service worker. Push is only available after the backend keys are configured, the fan signs in, and browser permission is granted.
+
+## Technology
+
+| Area | Implementation |
+|---|---|
+| Frontend | React 18, Vite, plain CSS, browser APIs, no UI kit |
+| Backend | Java 21 runtime image, Spring Boot 3.4, Spring Web, Security, WebSocket, JPA and JDBC |
+| Database | PostgreSQL, Flyway migrations |
+| Realtime | Native Spring WebSocket; PostgreSQL replay; optional Redis Pub/Sub fan-out |
+| Coordination | Redis shared rate limit, simulator lease and match locks when enabled; local fallback for a single instance |
+| Event stream | Optional Kafka producer for accepted public-chat events |
+| AI | Groq-compatible chat completions client for commentary, chat moderation, grounded Ask, and summaries |
+| Delivery | Docker multi-stage image; Render web service configuration in `render.yaml` |
+| Progressive web app | Service worker, web manifest, cached app shell, recent offline score snapshot, Web Push, optional speech APIs |
+
+## Assignment requirements and implementation map
+
+The following maps the requested build criteria to the current project. **Feature presence is not a claim that the latency or load-test target has passed**; the verification checklist below distinguishes implementation from measured acceptance.
+
+### Required contract
+
+| Contract | Route | Behavior |
+|---|---|---|
+| Health | `GET /api/health` | Returns `{ "status": "ok" }` |
+| Sign up | `POST /api/auth/signup` | Accepts `{ "email", "password", "name" }`; returns `{ "token", "user" }`; creates a FAN account |
+| Log in | `POST /api/auth/login` | Accepts `{ "email", "password" }`; returns `{ "token", "user" }` |
+| Match list | `GET /api/matches` | Lists the demo match |
+| Match detail | `GET /api/matches/:id` | Match metadata and calculated score |
+| Ball replay | `GET /api/matches/:id/balls?since=<seq>` | Returns persisted balls after `seq`, ordered by sequence |
+| Live socket | `WS /ws?matchId=<id>&since=<seq>` | Replays balls after the cursor and then streams live messages; ball frame has `type`, `seq`, and `ball` |
+| Prediction | `POST /api/matches/:id/predictions` | Accepts `{ "innings", "over", "bucket" }`; bearer-token protected |
+| Leaderboard | `GET /api/matches/:id/leaderboard` | Returns scored prediction totals |
+| Chat | `POST /api/matches/:id/chat` | Accepts `{ "text" }`; bearer-token protected |
+| Ask | `POST /api/matches/:id/ask` | Accepts `{ "question" }`; returns `{ "answer" }` or a grounded refusal |
+| Admin simulation | `POST /api/matches/:id/simulate` | Admin-only manual simulation endpoint |
+
+For the demo, use `id=demo`. Protected calls use `Authorization: Bearer <token>`. The WebSocket ball frame format is:
+
+```json
+{
+  "type": "ball",
+  "seq": 42,
+  "ball": {
+    "matchId": "demo",
+    "seq": 42,
+    "cycle": 1,
+    "innings": 1,
+    "overNo": 6,
+    "legalBallNo": 2,
+    "runsBat": 4,
+    "extraRuns": 0,
+    "isLegal": true,
+    "isWicket": false
+  }
+}
+```
+
+The example is a shape illustration; live player names, outcomes, and sequence values come from the simulator and persisted match data.
+
+### Mandatory requirements (M1–M7)
+
+| ID | Requirement | Project behavior |
+|---|---|---|
+| **M1** | Auth and roles | Signup/login issue JWTs. FAN is the default role. ADMIN-only simulation is enforced server-side; admin bootstrap uses `ADMIN_EMAIL` and `ADMIN_PASSWORD`. |
+| **M2** | Live feed and correct score | Every ball is persisted with a monotonically increasing match sequence. Score totals are based on the current cycle and innings; overs count legal balls only; run rate is derived from runs and legal balls. |
+| **M3** | Realtime and recovery | Native WebSocket fan-out sends sequenced ball frames. Replay queries persisted balls after `since`; buffered events are drained before live delivery. The browser replays gaps and maintains an offline snapshot. **The requested sub-second latency must be measured in the target environment.** |
+| **M4** | Predictions and leaderboard | One prediction per fan/match/cycle/innings/over. The service rejects a prediction if that over has started. Correct bucket scores 10; an adjacent bucket scores 3; the other bucket scores 0. The leaderboard updates after scoring. |
+| **M5** | Fan chat | Chat is persisted and emitted after commit, with a limit of 5 messages per user per 10 seconds. Blocked messages return HTTP 422; rate-limited messages return HTTP 429. When Groq moderation is configured, moderation failures fail closed. Without a Groq key, a small built-in term blocklist is used; it is not a substitute for comprehensive AI moderation. |
+| **M6** | AI features | Commentary is asynchronous and built from ball facts. Ask loads stored match facts, rejects out-of-scope questions, validates numeric claims, and returns a safe refusal if the answer cannot be grounded. Innings summaries provide three highlights with a fact-based fallback. |
+| **M7** | Product quality | Responsive match-centre UI, loading/empty/error/reconnecting states, keyboard focus styling, reduced-motion support, mobile navigation, and PWA/offline behavior. |
+
+### Good-to-have and bonus
+
+- **G1 — Multi-instance WebSocket hub:** optional Redis Pub/Sub distributes realtime events across instances. Redis-backed distributed coordination is also available. Multi-instance latency and failure behavior still need load testing.
+- **G2 — Innings summary:** an asynchronous summary is generated after an innings ends, with three highlights and a factual fallback.
+- **Bonus — Wicket notifications:** VAPID Web Push subscriptions and wicket sends are implemented; Render needs `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, and `VAPID_SUBJECT`.
+- **Bonus — PWA/offline:** installable shell, service worker, and recent offline score snapshot.
+- **Bonus — Voice Ask:** browser speech recognition and speech synthesis are used where the browser supports them.
+
+### Evaluation rubric from the brief
+
+| Area | What the evaluator looks for | Points |
+|---|---|---:|
+| Auth and roles | Secure auth; server-side role checks | 10 |
+| Live feed and data model | Sequenced balls; replay; correct scorecard | 12 |
+| Realtime | 50 clients receive every ball within 1 second; reconnect replay | 20 |
+| Predictions and leaderboard | Locking, scoring, no duplicate predictions | 15 |
+| Fan chat | Realtime, rate limit, AI moderation | 10 |
+| AI features | Grounded commentary/answers and guardrails | 18 |
+| Engineering | Contract tests, unit tests, docs, commits, UX | 15 |
+| Bonus | Working live bonus features | +30 |
+
+**Do not treat the rubric as a test report.** The live latency, 50-client acceptance case, integration dependencies, and 100,000-fan scaling question are not passed merely because the features exist.
+
+## Match-cycle retention
+
+`CompletedCycleRetentionService` checks once per minute. It only prunes a cycle older than the active cycle after summaries for **both innings** exist. It deletes that older cycle’s balls, predictions, and summaries. It does not delete users, push subscriptions, or chat. The active cycle—including both innings—remains intact. The job logs only when it actually prunes a cycle, so the absence of a prune log means there may simply be no eligible cycle yet.
+
+## Repository layout
+
 ```text
-React/Vite PWA
-  ├─ REST /api/* for auth, match data, predictions, chat, Ask, push subscriptions
-  ├─ WebSocket /ws with per-match sequence cursor and catch-up
-  ├─ local snapshot + service worker for offline scorecard shell
-  └─ browser speech recognition/synthesis where available
-
-Spring Boot instances
-  ├─ PostgreSQL: authoritative users, sequenced balls, predictions, chat, summaries, push subscriptions
-  ├─ Redis Pub/Sub: cross-instance WebSocket fanout
-  ├─ Redis scripts/leases: shared chat rate limit, match lock, single simulator leader
-  ├─ Kafka topic krikbuzz.public-chat: accepted chat event stream for consumers
-  ├─ Groq: asynchronous commentary, moderation, grounded Ask, innings highlights
-  └─ Web Push: VAPID-signed wicket notifications
+.
+├── frontend/
+│   ├── src/App.jsx                  # Application state, REST, WebSocket and page composition
+│   ├── src/components/Scoreboard.jsx
+│   ├── src/lib/live-data.js          # Over targeting, notation and ordered replay merge
+│   └── src/styles.css
+├── backend/
+│   ├── src/main/java/com/krikbuzz/live/
+│   │   ├── ai/                      # Groq client and async commentary
+│   │   ├── auth/ security/ user/    # Signup, login, JWT and roles
+│   │   ├── ball/ score/ sim/        # Ball persistence, score math, simulator
+│   │   ├── realtime/                # WebSocket replay, local/Redis fan-out
+│   │   ├── prediction/ chat/        # Prediction game, chat, moderation and Kafka
+│   │   ├── ask/ summary/ push/      # Grounded Q&A, innings summaries, Web Push
+│   │   └── retention/               # Completed-cycle retention policy
+│   ├── src/main/resources/db/migration/
+│   └── scripts/                     # Contract and multi-client WebSocket checks
+├── docs/architecture.svg            # Standalone architecture and flow diagram
+├── Dockerfile
+└── render.yaml
 ```
 
-PostgreSQL is the durable source of truth. On reconnect, a client supplies its last `seq`; the WebSocket handler replays stored balls in order, buffers concurrent live deliveries, then moves to live fanout. Redis Pub/Sub reduces cross-instance fanout latency but is not durable; reconnect replay still comes from PostgreSQL. The browser detects sequence gaps and uses the REST cursor to recover missed balls.
+## Run locally
 
-Kafka is used for the public-chat event stream, not as the ball replay store. Each accepted chat message commits to PostgreSQL, fans out through Redis, and is published asynchronously to Kafka. A Kafka outage does not roll back the persisted chat. Redis is also used for a shared 5 messages / 10 seconds rate limit and cross-instance simulator/match locks.
+### Requirements
 
-## Features
+- Java 17 or later (Java 21 recommended; the Docker runtime uses Java 21)
+- Maven 3.9+
+- Node.js 20 and npm 10 (the full-stack Maven profile provisions these for its frontend build)
+- Docker Compose for the included local PostgreSQL/Redis/Kafka services
 
-- JWT signup/login, FAN default role, server-side ADMIN authorization.
-- Continuously simulated demo match, durable monotonically increasing ball sequence, legal-ball score calculations, current-cycle score reset.
-- Ordered replay/live WebSocket delivery and REST recovery cursor.
-- Predictions locked after over start, unique user/over constraint, scoring, and leaderboard events.
-- Persistent public match chat, Redis-shared rate limiting, Groq moderation with fail-closed behavior when configured moderation is unavailable, and HTTP 422 for blocked messages.
-- Asynchronous one-line ball commentary, grounded Ask with local scope checks and numeric fact validation, and three innings highlights with fact-based fallback.
-- Redis multi-instance fanout and single-simulator lease; Kafka public-chat event topic.
-- Push notification subscription storage and VAPID wicket notifications.
-- Mobile Live/Predict/Fans/Ask tabs, sticky scoreboard, ball chips and distinct event animation, reconnect/error/empty/offline states, keyboard focus and reduced-motion styles.
-- Installable PWA shell, recent offline score snapshot, browser voice Ask and answer read-aloud when supported.
+### 1. Start local dependencies
 
-## Local development
-
-Requirements: Java 17+ (Java 21 recommended), Maven 3.9+, Node 20/npm 10, Docker Compose.
-
-Start local data services from `backend/`:
+From the repository root:
 
 ```sh
-docker compose -f docker-compose-realtime.yml up -d
+docker compose -f backend/docker-compose-realtime.yml up -d
 ```
 
-The included Compose setup starts PostgreSQL, Redis, and single-node KRaft Kafka for development only. Set environment variables before starting the service:
+### 2. Configure the backend
+
+Use local values for the services from Compose. For example:
 
 ```sh
-export DATABASE_URL=jdbc:postgresql://localhost:5432/krikbuzz
-export DATABASE_USERNAME=postgres
-export DATABASE_PASSWORD=postgres
-export JWT_SECRET='generate-a-random-secret-at-least-32-bytes-long'
-export ADMIN_EMAIL=admin@example.test
-export ADMIN_PASSWORD='set-a-strong-password'
-export REDIS_ENABLED=true
-export REDIS_HOST=localhost
-export REDIS_PORT=6379
-export KAFKA_CHAT_ENABLED=true
-export KAFKA_BOOTSTRAP_SERVERS=localhost:9092
+export DATABASE_URL='jdbc:postgresql://localhost:5432/krikbuzz'
+export DATABASE_USERNAME='postgres'
+export DATABASE_PASSWORD='postgres'
+export JWT_SECRET="$(openssl rand -hex 32)"
+export ADMIN_EMAIL='admin@example.test'
+export ADMIN_PASSWORD='replace-with-a-strong-password'
+export ADMIN_NAME='Krikbuzz Admin'
+export SIMULATOR_ENABLED='true'
+export REDIS_ENABLED='true'
+export REDIS_HOST='localhost'
+export REDIS_PORT='6379'
+export REDIS_USERNAME='default'
+export REDIS_PASSWORD=''
+export REDIS_SSL_ENABLED='false'
+export KAFKA_CHAT_ENABLED='true'
+export KAFKA_BOOTSTRAP_SERVERS='localhost:9092'
 ```
 
-Then from `backend/`:
+If Redis is intentionally disabled for a single local instance, set `REDIS_ENABLED=false`; that selects local fan-out/rate limiting/coordination. Do not use that local fallback as proof of multi-instance behavior.
+
+### 3. Build and run the full stack
+
+From `backend/`:
 
 ```sh
 mvn -Pfull-stack package
 java -jar target/krikbuzz-live-0.1.0.jar
 ```
 
-`full-stack` rebuilds the sibling `frontend/` and puts Vite output in Spring Boot static resources. The standalone backend package also includes the last built static UI. Flyway applies database migrations on startup. Set `SIMULATOR_ENABLED=false` to stop automatic deliveries. `GROQ_API_KEY` enables AI paths; without it, ball commentary and innings summary use deterministic factual fallbacks and Ask safely refuses.
+The `full-stack` Maven profile runs `npm ci` and the Vite production build, then packages the UI into Spring Boot static resources. Flyway applies migrations on application startup. The app listens on `${PORT:8080}`.
 
-For frontend development:
+To build just the frontend during development:
 
 ```sh
 cd frontend
@@ -82,56 +231,72 @@ npm ci
 npm run dev
 ```
 
-Vite serves the UI and proxies `/api` and `/ws` to the backend on port 8080.
+Vite binds locally and proxies `/api` and `/ws` to the backend at `http://localhost:8080` / `ws://localhost:8080`.
 
-## Render deployment variables
+### 4. Check the service
 
-Set these on the backend web service using the provider's internal connection values:
+```sh
+curl -i http://localhost:8080/api/health
+curl -i http://localhost:8080/api/matches/demo
+curl -i 'http://localhost:8080/api/matches/demo/balls?since=0'
+```
 
-| Variable | Purpose |
-|---|---|
-| `DATABASE_URL`, `DATABASE_USERNAME`, `DATABASE_PASSWORD` | Existing PostgreSQL service |
-| `JWT_SECRET` | Random secret at least 32 bytes |
-| `ADMIN_EMAIL`, `ADMIN_PASSWORD`, `ADMIN_NAME` | Admin bootstrap identity |
-| `REDIS_ENABLED=true` | Enables Redis fanout, shared rate limiting and distributed locks |
-| `REDIS_HOST`, `REDIS_PORT`, `REDIS_USERNAME`, `REDIS_PASSWORD` | Managed Redis connection |
-| `REDIS_SSL_ENABLED` | Set true only if the Redis endpoint requires TLS |
-| `KAFKA_CHAT_ENABLED=true` | Enables Kafka public-chat stream |
-| `KAFKA_BOOTSTRAP_SERVERS` | Kafka broker host(s), comma-separated |
-| `KAFKA_SECURITY_PROTOCOL`, `KAFKA_SASL_MECHANISM`, `KAFKA_SASL_JAAS_CONFIG` | Managed Kafka TLS/SASL if required |
-| `GROQ_API_KEY` | AI commentary, moderation, Ask and innings summary |
-| `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT` | Background browser push; keep private key secret |
-| `PORT` | Render-provided port, consumed automatically |
+Expected health response:
 
-Generate VAPID keys with `npx web-push generate-vapid-keys`. Pre-create Kafka topic `krikbuzz.public-chat` if the hosted Kafka account does not permit topic creation. Do not commit secrets. The Docker Compose file is not a production HA deployment.
+```json
+{"status":"ok"}
+```
 
-Migrations V3 and V4 add push subscriptions and innings summaries. Flyway will apply them at startup; do not edit existing migrations on a deployed database.
+## Configuration reference
 
-## API contract
+| Variable | Required when | Purpose |
+|---|---|---|
+| `DATABASE_URL` | Always in hosted environment | JDBC PostgreSQL URL |
+| `DATABASE_USERNAME`, `DATABASE_PASSWORD` | Always in hosted environment | Database credentials |
+| `JWT_SECRET` | Production | Signing key for bearer tokens; use a strong secret |
+| `ADMIN_EMAIL`, `ADMIN_PASSWORD` | Admin bootstrap | Creates the configured ADMIN if absent; if that email already belongs to a FAN account, startup intentionally fails until the conflict is resolved |
+| `ADMIN_NAME` | Optional | Display name for bootstrapped admin |
+| `SIMULATOR_ENABLED` | Optional; defaults enabled | Toggles the scheduled demo simulator |
+| `REDIS_ENABLED` | Optional; defaults disabled | Enables Redis fan-out, shared limiter and distributed locks |
+| `REDIS_HOST`, `REDIS_PORT`, `REDIS_USERNAME`, `REDIS_PASSWORD` | When Redis enabled | Redis connection settings |
+| `REDIS_SSL_ENABLED` | Managed TLS Redis | Enables TLS to Redis |
+| `KAFKA_CHAT_ENABLED` | Optional; defaults disabled | Enables the public-chat Kafka publisher |
+| `KAFKA_BOOTSTRAP_SERVERS` | When Kafka enabled | Broker host list |
+| `KAFKA_SECURITY_PROTOCOL`, `KAFKA_SASL_MECHANISM`, `KAFKA_SASL_JAAS_CONFIG` | Managed secured Kafka | Broker security settings |
+| `GROQ_API_KEY` | AI-backed paths | Groq-compatible model access for commentary, moderation, Ask and summaries |
+| `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY` | Push notifications | VAPID key pair; never expose the private key in frontend code |
+| `VAPID_SUBJECT` | Push notifications | VAPID contact URI, e.g. `mailto:ops@example.com` |
+| `PORT` | Hosted service | Supplied by Render; Spring reads it automatically |
 
-| Method | Path | Access | Purpose |
+Generate a VAPID pair with `npx web-push generate-vapid-keys`. Set both keys and the subject in the backend service environment, restart the service, sign in, enable alerts, and grant browser permission. The public-key endpoint returns 503 until both VAPID keys are configured.
+
+The configured admin email must not already belong to a FAN. Either select a new unused `ADMIN_EMAIL`, or promote the intended account in the database before restarting. Do not clear production data to resolve an admin-role conflict.
+
+## API reference
+
+| Method | Path | Auth | Notes |
 |---|---|---|---|
-| GET | `/api/health` | public | `{ "status": "ok" }` |
-| POST | `/api/auth/signup` | public | Create FAN and return token/user |
-| POST | `/api/auth/login` | public | Return token/user |
-| GET | `/api/matches` | public | Demo match listing |
-| GET | `/api/matches/demo` | public | Match metadata and current-cycle score |
-| GET | `/api/matches/demo/balls?since=N` | public | Ordered persisted balls after cursor |
-| POST | `/api/matches/demo/predictions` | authenticated | Submit bucket for an unstarted over |
-| GET | `/api/matches/demo/leaderboard` | public | Prediction leaderboard |
-| POST/GET | `/api/matches/demo/chat` | write authenticated / read public | Persisted moderated public chat |
-| POST | `/api/matches/demo/ask` | public | Grounded answer or refusal |
-| GET | `/api/matches/demo/summaries` | public | Recent three-highlight innings summaries |
-| GET | `/api/push/public-key` | public | VAPID application server key |
-| POST/DELETE | `/api/push/subscriptions` | authenticated | Register/remove current browser endpoint |
-| POST | `/api/matches/demo/simulate` | ADMIN | Manually generate 1–20 deliveries |
-| WS | `/ws?matchId=demo&since=N` | public | Ordered replay, then live JSON frames |
+| `GET` | `/api/health` | Public | Health check |
+| `POST` | `/api/auth/signup` | Public | `{ email, password, name }` → `{ token, user }` |
+| `POST` | `/api/auth/login` | Public | `{ email, password }` → `{ token, user }` |
+| `GET` | `/api/matches` | Public | Demo match list |
+| `GET` | `/api/matches/demo` | Public | Match details and score |
+| `GET` | `/api/matches/demo/balls?since=N` | Public | Persisted ordered replay after `N` |
+| `GET` | `/api/matches/demo/leaderboard` | Public | Scored prediction totals |
+| `POST` | `/api/matches/demo/predictions` | Bearer | `{ innings, over, bucket }` |
+| `GET` | `/api/matches/demo/chat` | Public | Recent chat history |
+| `POST` | `/api/matches/demo/chat` | Bearer | `{ text }`; 422 moderation block, 429 rate limit |
+| `POST` | `/api/matches/demo/ask` | Public | `{ question }` → `{ answer }` |
+| `GET` | `/api/matches/demo/summaries` | Public | Recent innings summaries |
+| `GET` | `/api/push/public-key` | Public | VAPID public key; 503 if push is not configured |
+| `POST` | `/api/push/subscriptions` | Bearer | Register this browser’s push endpoint |
+| `DELETE` | `/api/push/subscriptions` | Bearer | Remove this browser’s subscription |
+| `POST` | `/api/matches/demo/simulate` | ADMIN | `{ count }`, 1–20 manual deliveries |
+| `WS` | `/ws?matchId=demo&since=N` | Public | Replay then live ball/event messages |
 
-Protected requests use `Authorization: Bearer <token>`. Expected statuses include 401 without auth, 403 for FAN simulation, 409 for duplicate/started predictions, 422 for blocked chat, and 429 for chat limit exceeded.
+## Tests and acceptance checks
 
-## Tests and verification
-
-Frontend:
+### Frontend
 
 ```sh
 cd frontend
@@ -140,7 +305,7 @@ npm test
 npm run build
 ```
 
-Backend:
+### Backend
 
 ```sh
 cd backend
@@ -148,22 +313,48 @@ mvn test
 mvn package
 ```
 
-When building from the full project to rebuild the UI into the JAR, use `mvn -Pfull-stack package`.
+### HTTP contract and WebSocket checks
 
-The frontend Node test suite covers upcoming-over target behavior and ball replay merge/order. Backend unit tests cover health, Ask scope/grounding, chat rate limiter, prediction bucket scoring, legal-ball score behavior and cycle reset, innings summary fallback, Redis realtime publish/fallback, and Kafka public-chat publication. These unit tests and the production frontend build passed in the workspace. No PostgreSQL/Redis/Kafka/Groq/Web Push provider deployment was exercised here.
+The backend scripts are opt-in checks against the configured `BASE_URL`. The contract check creates test users and can create a demo delivery; do not run it against production without understanding those side effects.
 
-Before declaring hosted acceptance, verify:
+```sh
+cd backend
+npm ci
+BASE_URL=http://localhost:8080 ADMIN_EMAIL=admin@example.test ADMIN_PASSWORD='your-admin-password' npm run contract
+```
 
-1. Flyway V3/V4 applied on the existing Render database.
-2. Auth, API contract, role checks, predictions, chat 422/429, Ask grounding, and summary endpoint against the deployed service.
-3. Two backend instances both receive balls, commentary, leaderboard, chat and summary events through Redis.
-4. Shared chat rate limit and simulator lock work across those instances.
-5. Kafka `krikbuzz.public-chat` receives post-commit JSON events keyed by match id.
-6. Browser reconnect replay after a disconnect and sequence-gap recovery while connected.
-7. VAPID subscription and real device wicket notification.
-8. Install/offline score snapshot and voice Ask on supported mobile browsers.
-9. 50-client delivery latency, Render resource behavior, and a realistic load test before making claims about 100,000 fans or sub-second delivery.
+The multi-client check defaults to 50 connections and a 1,000 ms maximum measured DB-createdAt-to-receive latency. It waits for deliveries and tests reconnect replay; run it only against an environment where that test load is appropriate.
 
-## Scaling boundary
+```sh
+cd backend
+npm ci
+BASE_URL=https://your-service.example CLIENTS=50 MAX_LATENCY_MS=1000 npm run ws:check
+```
 
-Redis enables cross-instance realtime fanout, globally shared rate limiting, distributed match locks, and single-simulator scheduling. It does not make the current deployment proven at 100,000 concurrent sockets. At that scale, measure per-instance connection capacity and database catch-up load; likely next steps are more WebSocket replicas, a dedicated durable event/replay strategy, reconnect backoff/jitter, database query/index profiling, and monitored bounded worker pools. Kafka currently streams public chat, not every ball. The one-second/50-client target remains unverified until measured on the target hosting plan.
+A successful local unit test or a running Render service is not evidence that the 50-client latency target passes. Record the test date, deployment revision, client count, observed latency, and any sequence gaps when reporting acceptance.
+
+## Operational notes
+
+- If a client shows an old cycle after a backend database reset, hard-refresh the browser. The app does a full ball-history sync on initial load, then resumes incremental replay from the current sequence.
+- If the Render service returns 502, check runtime logs for the first startup exception and confirm `/api/health` returns 200. Redis listener startup requires valid Redis settings whenever `REDIS_ENABLED=true`.
+- A `Pruned completed match cycle ...` log appears only when the retention job actually removes an eligible old cycle. No such log can simply mean no older cycle has summaries for both innings.
+- The generated Spring Security password warning is not the app's JWT auth flow; configure `JWT_SECRET`, the admin bootstrap variables, and production secrets correctly.
+- Use the local frontend dev server for rapid UI iteration. The Docker full-stack build regenerates Vite assets under `backend/src/main/resources/static/` before creating the JAR.
+
+## Walkthrough prompts
+
+### How does reconnect catch-up work?
+
+The client keeps the last accepted ball `seq` and connects to `/ws?matchId=demo&since=N`. The server registers the session before querying PostgreSQL, queues every stored ball after `N`, and buffers deliveries committed during that replay. It drains the buffer in sequence before switching to live mode. The browser also detects a sequence gap and requests the REST replay endpoint. Redis is for cross-instance delivery, not historical replay.
+
+### How does Ask avoid invented statistics?
+
+Ask loads structured facts from PostgreSQL for the active cycle, rejects unsupported or out-of-scope question types, passes only those facts to the model, checks the answer's numeric claims against the supplied facts, and returns a safe refusal if scope, facts, provider response, or validation is inadequate. The model is not treated as a statistics database.
+
+### What breaks first at 100,000 fans?
+
+That scale has not been demonstrated by this project. Likely pressure points are per-instance WebSocket memory/connection limits, fan-out and Redis throughput, database load during replay, reconnect storms, and bounded background AI work. Validate the first limit with load tests and metrics, then scale socket instances and isolate fan-out/replay capacity before making a capacity claim.
+
+## Scope and honesty
+
+Krikbuzz Live implements the requested feature set as a demo match centre. It does **not** ingest official live cricket data. The simulator is synthetic by design. Redis/Kafka/Groq/Web Push require working external service credentials and are environment-dependent. The architecture includes scale-out paths, but sub-second delivery to 50 clients and operation at 100,000 fans must be measured, not assumed.
