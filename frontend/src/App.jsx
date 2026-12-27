@@ -411,85 +411,85 @@ export default function App() {
     <main id="top" className="page">
       <Scoreboard score={score} balls={balls} currentOver={currentOver} loaded={loaded} connection={connection} compact={compactScore} />
       <nav className="mobile-tabs" aria-label="Match centre sections">
-        {[["live", "Live"], ["predict", "Predict"], ["chat", "Chat"], ["ask", "Ask"]].map(([id, label]) => <button key={id} type="button" aria-pressed={activeTab === id} className={activeTab === id ? 'active' : ''} onClick={() => setActiveTab(id)}>{label}</button>)}
-      </nav>
-      {notice && <div className="notice" role="status"><span>{notice}</span><button aria-label="Dismiss notice" onClick={() => setNotice('')}>×</button></div>}
-      {connection !== 'live' && <div className="status-banner" role="status">{connection === 'connecting' ? 'Connecting to live match…' : 'Connection interrupted. Reconnecting and replaying missed deliveries…'}</div>}
-      {offlineSnapshot && <div className="status-banner offline" role="status">Offline scorecard · showing saved match data from {new Date(JSON.parse(localStorage.getItem('krikbuzz.offline.snapshot') || '{"savedAt":0}').savedAt || 0).toLocaleTimeString()}</div>}
-      {loadError && !offlineSnapshot && <div className="status-banner error" role="alert"><span>Live data is unavailable: {loadError}</span><button className="button button-secondary" onClick={refresh}>Retry</button></div>}
+        {[[\"live\", \"Live\"], [\"predict\", \"Predict\"], [\"chat\", \"Chat\"], [\"ask\", \"Ask\"]].map(([id, label]) => <button key={id} type="button" aria-pressed={activeTab === id} className={activeTab === id ? 'active' : ''} onClick={() => setActiveTab(id)}>{label}</button>)}
+          </nav>
+        {notice && <div className="notice" role="status"><span>{notice}</span><button aria-label="Dismiss notice" onClick={() => setNotice('')}>×</button></div>}
+  {connection !== 'live' && <div className="status-banner" role="status">{connection === 'connecting' ? 'Connecting to live match…' : 'Connection interrupted. Reconnecting and replaying missed deliveries…'}</div>}
+  {offlineSnapshot && <div className="status-banner offline" role="status">Offline scorecard · showing saved match data from {new Date(JSON.parse(localStorage.getItem('krikbuzz.offline.snapshot') || '{\"savedAt\":0}').savedAt || 0).toLocaleTimeString()}</div>}
+  {loadError && !offlineSnapshot && <div className="status-banner error" role="alert"><span>Live data is unavailable: {loadError}</span><button className="button button-secondary" onClick={refresh}>Retry</button></div>}
 
-      <div className="match-layout">
-        <section data-mobile-tab="live" data-active={activeTab === 'live'} className="panel commentary-panel" id="feed" aria-labelledby="commentary-title">
-          <div className="section-heading"><h1 id="commentary-title">Ball by ball</h1><span className="section-meta">{balls.length} recorded deliveries</span></div>
-          <InningsSummary summary={summaries[0]} />
-          {!loaded ? <div className="empty-state">Loading commentary…</div> : feedGroups.length ? <div className="commentary-groups">
-            {feedGroups.map(group => <section className="over-group" key={`${group.cycle}-${group.innings}-${group.overNo}`}>
-              <div className="over-heading"><span>Over {group.overNo + 1}</span><span>{group.runs} runs</span></div>
-              {group.balls.map(ball => <article className={`delivery-row ${ball.isWicket ? 'is-wicket' : ball.runsBat === 4 ? 'is-four' : ball.runsBat === 6 ? 'is-six' : 'is-dot'}`} key={ball.seq}>
-                <span className="delivery-number">{deliveryNotation(ball)}</span>
-                <div className="delivery-copy">
-                  <div className="delivery-title"><strong>{ball.bowler}</strong><span>to</span><strong>{ball.batter}</strong>{ball.isWicket && <span className="delivery-tag wicket">Wicket</span>}{ball.extraType && <span className="delivery-tag extra">{extraLabel(ball.extraType)}</span>}</div>
-                  <p>{ball.commentary || (ball.isWicket ? `${ball.batter} is out.` : ball.runsBat === 4 ? 'Four.' : ball.runsBat === 6 ? 'Six.' : `${scoreValue(ball)} ${scoreValue(ball) === 1 ? 'run' : 'runs'} from the delivery.`)}</p>
-                </div>
-                <span className={`delivery-runs ${ball.isWicket ? 'wicket' : ball.runsBat === 4 ? 'four' : ball.runsBat === 6 ? 'six' : ''}`}>{ball.isWicket ? 'W' : scoreValue(ball)}</span>
-              </article>)}
-            </section>)}
-          </div> : <div className="empty-state">{loadError ? 'Live commentary is unavailable.' : 'Waiting for the first delivery.'}</div>}
-        </section>
-
-        <aside className="right-rail">
-          <section data-mobile-tab="predict" data-active={activeTab === 'predict'} className="panel prediction-panel" aria-labelledby="prediction-title">
-            <div className="section-heading"><h2 id="prediction-title">Predict the over</h2><span className="section-meta">{currentOver.unavailable ? 'No next over' : `Innings ${currentOver.innings} · Over ${currentOver.over + 1}`}</span></div>
-            <p className="section-copy">Choose the total runs before the over begins.</p>
-            <form onSubmit={submitPrediction}>
-              <div className="bucket-row">{['0-5', '6-10', '11+'].map(value => <button type="button" key={value} className={`bucket ${bucket === value ? 'active' : ''}`} aria-pressed={bucket === value} onClick={() => setBucket(value)}>{value}</button>)}</div>
-              <button className="button button-primary full" disabled={predictionLocked || currentOver.unavailable}>{predictionLocked ? 'Prediction locked' : currentOver.unavailable ? 'Innings in progress' : token ? 'Lock prediction' : 'Sign in to predict'}</button>
-              {predictionLocked && <p className="inline-note" role="status">Your pick is locked. Points appear after the over completes.</p>}
-            </form>
-            <button className="button button-secondary full push-toggle" onClick={togglePush}>{pushEnabled ? 'Turn off wicket alerts' : token ? 'Enable wicket alerts' : 'Sign in for wicket alerts'}</button>
-          </section>
-
-          <section data-mobile-tab="predict" data-active={activeTab === 'predict'} className="panel leaderboard-panel" aria-labelledby="leaderboard-title">
-            <div className="section-heading"><h2 id="leaderboard-title">Leaderboard</h2><span className="section-meta">Top fans</span></div>
-            {leaderboard.length ? <ol className="leaderboard-list">{leaderboard.slice(0, 5).map((entry, index) => <li className={`leader-row ${index === 0 ? 'leader-top' : ''}`} key={entry.userId}><span className="leader-rank">{String(index + 1).padStart(2, '0')}</span><span className="leader-name">{entry.name}</span><strong>{entry.points}<small> pts</small></strong></li>)}</ol> : <div className="empty-state compact-empty">{loaded ? 'Points appear after an over is scored.' : 'Loading leaderboard…'}</div>}
-          </section>
-
-          <section data-mobile-tab="ask" data-active={activeTab === 'ask'} className="panel ask-panel" aria-labelledby="ask-title">
-            <div className="section-heading"><h2 id="ask-title">Ask the match</h2></div>
-            <p className="section-copy">Answers use recorded match facts.</p>
-            <div className="suggestions" aria-label="Suggested questions">
-              {[["Top scorer", "Who is the top scorer?"], ["Current score", "What is the current score?"], ["Current over", "What over is now?"], ["Last ball", "What happened on the last ball?"]].map(([label, question]) => <button type="button" key={label} className="suggestion" onClick={() => setAskText(question)}>{label}</button>)}
+  <div className="match-layout">
+    <section data-mobile-tab="live" data-active={activeTab === 'live'} className="panel commentary-panel" id="feed" aria-labelledby="commentary-title">
+      <div className="section-heading"><h1 id="commentary-title">Ball by ball</h1><span className="section-meta">{balls.length} recorded deliveries</span></div>
+      <InningsSummary summary={summaries[0]} />
+      {!loaded ? <div className="empty-state">Loading commentary…</div> : feedGroups.length ? <div className="commentary-groups">
+        {feedGroups.map(group => <section className="over-group" key={`${group.cycle}-${group.innings}-${group.overNo}`}>
+          <div className="over-heading"><span>Over {group.overNo + 1}</span><span>{group.runs} runs</span></div>
+          {group.balls.map(ball => <article className={`delivery-row ${ball.isWicket ? 'is-wicket' : ball.runsBat === 4 ? 'is-four' : ball.runsBat === 6 ? 'is-six' : 'is-dot'}`} key={ball.seq}>
+            <span className="delivery-number">{deliveryNotation(ball)}</span>
+            <div className="delivery-copy">
+              <div className="delivery-title"><strong>{ball.bowler}</strong><span>to</span><strong>{ball.batter}</strong>{ball.isWicket && <span className="delivery-tag wicket">Wicket</span>}{ball.extraType && <span className="delivery-tag extra">{extraLabel(ball.extraType)}</span>}</div>
+              <p>{ball.commentary || (ball.isWicket ? `${ball.batter} is out.` : ball.runsBat === 4 ? 'Four.' : ball.runsBat === 6 ? 'Six.' : `${scoreValue(ball)} ${scoreValue(ball) === 1 ? 'run' : 'runs'} from the delivery.`)}</p>
             </div>
-            <form className="ask-form" onSubmit={askMatch}>
-              <div className="ask-input-wrap"><input aria-label="Ask a match question" value={askText} maxLength="300" onChange={event => setAskText(event.target.value)} placeholder="Ask about the match"/><button type="button" className={`mic-button ${voiceListening ? 'listening' : ''}`} onClick={startVoiceAsk} aria-label={voiceSupported ? voiceListening ? 'Stop voice input' : 'Ask by voice' : 'Voice input unavailable'} disabled={!voiceSupported || voiceListening}><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M12 14a3 3 0 0 0 3-3V6a3 3 0 0 0-6 0v5a3 3 0 0 0 3 3Zm5-3a5 5 0 0 1-10 0H5a7 7 0 0 0 6 6.93V21h2v-3.07A7 7 0 0 0 19 11h-2Z" fill="currentColor"/></svg></button></div>
-              <button className="button button-primary" disabled={!askText.trim() || askBusy}>{askBusy ? 'Asking…' : 'Ask'}</button>
-            </form>
-            <div className="ask-tools"><label><input type="checkbox" checked={voiceRead} onChange={event => setVoiceRead(event.target.checked)}/> Read answer aloud</label></div>
-            {askBusy && <div className="ask-result" role="status">Checking the scorecard…</div>}
-            {askError && <div className="ask-result error" role="alert"><span>{askError}</span><button className="button button-secondary" onClick={() => askMatch()}>Retry</button></div>}
-            {askAnswer && <div className="ask-result" aria-live="polite"><strong>Answer</strong><p>{askAnswer}</p></div>}
-          </section>
+            <span className={`delivery-runs ${ball.isWicket ? 'wicket' : ball.runsBat === 4 ? 'four' : ball.runsBat === 6 ? 'six' : ''}`}>{ball.isWicket ? 'W' : scoreValue(ball)}</span>
+          </article>)}
+        </section>)}
+      </div> : <div className="empty-state">{loadError ? 'Live commentary is unavailable.' : 'Waiting for the first delivery.'}</div>}
+    </section>
 
-          <section data-mobile-tab="chat" data-active={activeTab === 'chat'} className="panel chat-panel" id="fan-chat" aria-labelledby="chat-title">
-            <div className="section-heading"><h2 id="chat-title">Fan chat</h2><span className="section-meta">{chat.length} recent</span></div>
-            <div className="chat-list" ref={chatListRef} onScroll={rememberChatPosition} aria-live="polite">
-              {chat.length ? chat.slice(-50).map(message => <article className="chat-message" key={message.id}><strong>{message.name}</strong><p>{message.text}</p></article>) : <div className="empty-state compact-empty">{loaded ? 'Be the first to cheer on the team.' : 'Loading chat…'}</div>}
-            </div>
-            <form className="chat-form" onSubmit={sendChat}><input aria-label="Chat message" value={chatText} maxLength="300" onChange={event => setChatText(event.target.value)} placeholder={token ? 'Write a message' : 'Sign in to join the chat'} /><button className="button button-primary" disabled={!chatText.trim()}>Send</button></form>
-            <p className="inline-note">Community guidelines apply · 5 messages per 10 seconds</p>
-          </section>
-        </aside>
-      </div>
-
-      <footer className="page-footer"><span>Krikbuzz Live</span><span className={`footer-status ${connection}`}>{connection === 'live' ? 'Live connection' : connection === 'connecting' ? 'Connecting' : 'Reconnecting'}</span></footer>
-    </main>
-
-    {authOpen && <div className="modal-backdrop" onMouseDown={event => { if (event.target === event.currentTarget) setAuthOpen(false); }}>
-      <section className="auth-modal" role="dialog" aria-modal="true" aria-labelledby="auth-title">
-        <div className="section-heading"><h2 id="auth-title">{authMode === 'login' ? 'Sign in' : 'Create an account'}</h2><button className="button button-quiet close-modal" onClick={() => setAuthOpen(false)} aria-label="Close sign-in dialog">Close</button></div>
-        <div className="auth-tabs"><button className={authMode === 'login' ? 'selected' : ''} onClick={() => setAuthMode('login')}>Sign in</button><button className={authMode === 'signup' ? 'selected' : ''} onClick={() => setAuthMode('signup')}>Create account</button></div>
-        <form className="auth-form" onSubmit={authenticate}>{authMode === 'signup' && <input aria-label="Your name" placeholder="Your name" required maxLength="100" value={auth.name} onChange={event => setAuth({ ...auth, name: event.target.value })}/>}<input aria-label="Email address" type="email" placeholder="Email address" required value={auth.email} onChange={event => setAuth({ ...auth, email: event.target.value })}/><input aria-label="Password" type="password" placeholder="Password" required minLength="8" value={auth.password} onChange={event => setAuth({ ...auth, password: event.target.value })}/><button className="button button-primary full" disabled={busy}>{busy ? 'Please wait…' : authMode === 'login' ? 'Sign in' : 'Create account'}</button></form>
+    <aside className="right-rail">
+      <section data-mobile-tab="predict" data-active={activeTab === 'predict'} className="panel prediction-panel" aria-labelledby="prediction-title">
+        <div className="section-heading"><h2 id="prediction-title">Predict the over</h2><span className="section-meta">{currentOver.unavailable ? 'No next over' : `Innings ${currentOver.innings} · Over ${currentOver.over + 1}`}</span></div>
+        <p className="section-copy">Choose the total runs before the over begins.</p>
+        <form onSubmit={submitPrediction}>
+          <div className="bucket-row">{['0-5', '6-10', '11+'].map(value => <button type="button" key={value} className={`bucket ${bucket === value ? 'active' : ''}`} aria-pressed={bucket === value} onClick={() => setBucket(value)}>{value}</button>)}</div>
+          <button className="button button-primary full" disabled={predictionLocked || currentOver.unavailable}>{predictionLocked ? 'Prediction locked' : currentOver.unavailable ? 'Innings in progress' : token ? 'Lock prediction' : 'Sign in to predict'}</button>
+          {predictionLocked && <p className="inline-note" role="status">Your pick is locked. Points appear after the over completes.</p>}
+        </form>
+        <button className="button button-secondary full push-toggle" onClick={togglePush}>{pushEnabled ? 'Turn off wicket alerts' : token ? 'Enable wicket alerts' : 'Sign in for wicket alerts'}</button>
       </section>
-    </div>}
-  </div>;
+
+      <section data-mobile-tab="predict" data-active={activeTab === 'predict'} className="panel leaderboard-panel" aria-labelledby="leaderboard-title">
+        <div className="section-heading"><h2 id="leaderboard-title">Leaderboard</h2><span className="section-meta">Top fans</span></div>
+        {leaderboard.length ? <ol className="leaderboard-list">{leaderboard.slice(0, 5).map((entry, index) => <li className={`leader-row ${index === 0 ? 'leader-top' : ''}`} key={entry.userId}><span className="leader-rank">{String(index + 1).padStart(2, '0')}</span><span className="leader-name">{entry.name}</span><strong>{entry.points}<small> pts</small></strong></li>)}</ol> : <div className="empty-state compact-empty">{loaded ? 'Points appear after an over is scored.' : 'Loading leaderboard…'}</div>}
+      </section>
+
+      <section data-mobile-tab="ask" data-active={activeTab === 'ask'} className="panel ask-panel" aria-labelledby="ask-title">
+        <div className="section-heading"><h2 id="ask-title">Ask the match</h2></div>
+        <p className="section-copy">Answers use recorded match facts.</p>
+        <div className="suggestions" aria-label="Suggested questions">
+          {[["Top scorer", "Who is the top scorer?"], ["Current score", "What is the current score?"], ["Current over", "What over is now?"], ["Last ball", "What happened on the last ball?"]].map(([label, question]) => <button type="button" key={label} className="suggestion" onClick={() => setAskText(question)}>{label}</button>)}
+        </div>
+        <form className="ask-form" onSubmit={askMatch}>
+          <div className="ask-input-wrap"><input aria-label="Ask a match question" value={askText} maxLength="300" onChange={event => setAskText(event.target.value)} placeholder="Ask about the match"/><button type="button" className={`mic-button ${voiceListening ? 'listening' : ''}`} onClick={startVoiceAsk} aria-label={voiceSupported ? voiceListening ? 'Stop voice input' : 'Ask by voice' : 'Voice input unavailable'} disabled={!voiceSupported || voiceListening}><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M12 14a3 3 0 0 0 3-3V6a3 3 0 0 0-6 0v5a3 3 0 0 0 3 3Zm5-3a5 5 0 0 1-10 0H5a7 7 0 0 0 6 6.93V21h2v-3.07A7 7 0 0 0 19 11h-2Z" fill="currentColor"/></svg></button></div>
+          <button className="button button-primary" disabled={!askText.trim() || askBusy}>{askBusy ? 'Asking…' : 'Ask'}</button>
+        </form>
+        <div className="ask-tools"><label><input type="checkbox" checked={voiceRead} onChange={event => setVoiceRead(event.target.checked)}/> Read answer aloud</label></div>
+        {askBusy && <div className="ask-result" role="status">Checking the scorecard…</div>}
+        {askError && <div className="ask-result error" role="alert"><span>{askError}</span><button className="button button-secondary" onClick={() => askMatch()}>Retry</button></div>}
+        {askAnswer && <div className="ask-result" aria-live="polite"><strong>Answer</strong><p>{askAnswer}</p></div>}
+      </section>
+
+      <section data-mobile-tab="chat" data-active={activeTab === 'chat'} className="panel chat-panel" id="fan-chat" aria-labelledby="chat-title">
+        <div className="section-heading"><h2 id="chat-title">Fan chat</h2><span className="section-meta">{chat.length} recent</span></div>
+        <div className="chat-list" ref={chatListRef} onScroll={rememberChatPosition} aria-live="polite">
+          {chat.length ? chat.slice(-50).map(message => <article className="chat-message" key={message.id}><strong>{message.name}</strong><p>{message.text}</p></article>) : <div className="empty-state compact-empty">{loaded ? 'Be the first to cheer on the team.' : 'Loading chat…'}</div>}
+        </div>
+        <form className="chat-form" onSubmit={sendChat}><input aria-label="Chat message" value={chatText} maxLength="300" onChange={event => setChatText(event.target.value)} placeholder={token ? 'Write a message' : 'Sign in to join the chat'}/><button className="button button-primary" disabled={!chatText.trim()}>Send</button></form>
+        <p className="inline-note">Community guidelines apply · 5 messages per 10 seconds</p>
+      </section>
+    </aside>
+  </div>
+
+  <footer className="page-footer"><span>Krikbuzz Live</span><span className={`footer-status ${connection}`}>{connection === 'live' ? 'Live connection' : connection === 'connecting' ? 'Connecting' : 'Reconnecting'}</span></footer>
+</main>
+
+{authOpen && <div className="modal-backdrop" onMouseDown={event => { if (event.target === event.currentTarget) setAuthOpen(false); }}>
+    <section className="auth-modal" role="dialog" aria-modal="true" aria-labelledby="auth-title">
+      <div className="section-heading"><h2 id="auth-title">{authMode === 'login' ? 'Sign in' : 'Create an account'}</h2><button className="button button-quiet close-modal" onClick={() => setAuthOpen(false)} aria-label="Close sign-in dialog">Close</button></div>
+      <div className="auth-tabs"><button className={authMode === 'login' ? 'selected' : ''} onClick={() => setAuthMode('login')}>Sign in</button><button className={authMode === 'signup' ? 'selected' : ''} onClick={() => setAuthMode('signup')}>Create account</button></div>
+      <form className="auth-form" onSubmit={authenticate}>{authMode === 'signup' && <input aria-label="Your name" placeholder="Your name" required maxLength="100" value={auth.name} onChange={event => setAuth({ ...auth, name: event.target.value })}/>}<input aria-label="Email address" type="email" placeholder="Email address" required value={auth.email} onChange={event => setAuth({ ...auth, email: event.target.value })}/><input aria-label="Password" type="password" placeholder="Password" required minLength="8" value={auth.password} onChange={event => setAuth({ ...auth, password: event.target.value })}/><button className="button button-primary full" disabled={busy}>{busy ? 'Please wait…' : authMode === 'login' ? 'Sign in' : 'Create account'}</button></form>
+    </section>
+  </div>}
+</div>;
 }
