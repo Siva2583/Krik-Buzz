@@ -9,6 +9,26 @@ export function upcomingPredictionOver(balls) {
   return { cycle: last.cycle, innings: last.innings, over, unavailable: over >= 20 };
 }
 
+export function sumInningsScore(score) {
+  const innings = Array.isArray(score?.innings) ? score.innings : [];
+  if (!innings.length) {
+    return {
+      runs: Number(score?.runs) || 0,
+      wickets: Number(score?.wickets) || 0
+    };
+  }
+  return innings.reduce((total, item) => ({
+    runs: total.runs + (Number(item.runs) || 0),
+    wickets: total.wickets + (Number(item.wickets) || 0)
+  }), { runs: 0, wickets: 0 });
+}
+
+export function deliveryNotation(ball) {
+  const over = Number.isInteger(ball?.overNo) ? ball.overNo + 1 : 1;
+  const ballInOver = Number.isInteger(ball?.legalBallNo) ? ball.legalBallNo : 0;
+  return `${over}.${ballInOver}`;
+}
+
 export function mergeOrderedBalls(current, incoming) {
   const merged = new Map(current.map(ball => [ball.seq, ball]));
   for (const ball of incoming) {

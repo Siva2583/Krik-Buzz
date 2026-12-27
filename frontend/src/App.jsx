@@ -1,15 +1,17 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { api, websocketUrl } from './api.js';
 import Scoreboard from './components/Scoreboard.jsx';
 import InningsSummary from './components/InningsSummary.jsx';
-import { upcomingPredictionOver, mergeOrderedBalls } from './lib/live-data.js';
+import { deliveryNotation, mergeOrderedBalls, upcomingPredictionOver } from './lib/live-data.js';
 
 const MATCH = 'demo';
 const tokenKey = 'krikbuzz.token';
 const userKey = 'krikbuzz.user';
-const safeJson = (key) => { try { return JSON.parse(sessionStorage.getItem(key) || 'null'); } catch { return null; } };
+const safeJson = key => { try { return JSON.parse(sessionStorage.getItem(key) || 'null'); } catch { return null; } };
 const readOfflineSnapshot = () => { try { return JSON.parse(localStorage.getItem('krikbuzz.offline.snapshot') || 'null'); } catch { return null; } };
 const cacheBallFrame = ball => { try { const saved = readOfflineSnapshot() || {}; saved.balls = mergeOrderedBalls(saved.balls || [], [ball]).slice(-120); saved.savedAt = Date.now(); localStorage.setItem('krikbuzz.offline.snapshot', JSON.stringify(saved)); } catch { } };
+const scoreValue = ball => Number(ball.runsBat || 0) + Number(ball.extraRuns || 0);
+const extraLabel = value => value === 'NO_BALL' ? 'No ball' : value === 'WIDE' ? 'Wide' : value === 'BYE' ? 'Bye' : value ? value.replaceAll('_', ' ').toLowerCase() : '';
 
 export default function App() {
   const [initialSnapshot] = useState(readOfflineSnapshot);
@@ -26,6 +28,8 @@ export default function App() {
   const [bucket, setBucket] = useState('0-5');
   const [askText, setAskText] = useState('');
   const [askAnswer, setAskAnswer] = useState('');
+  const [askError, setAskError] = useState('');
+  const [askBusy, setAskBusy] = useState(false);
   const [busy, setBusy] = useState(false);
   const [loaded, setLoaded] = useState(() => Boolean(initialSnapshot));
   const [offlineSnapshot, setOfflineSnapshot] = useState(false);
@@ -36,17 +40,24 @@ export default function App() {
   const [voiceRead, setVoiceRead] = useState(false);
   const [installPrompt, setInstallPrompt] = useState(null);
   const [predictedKey, setPredictedKey] = useState(() => sessionStorage.getItem('krikbuzz.prediction') || '');
-  const lastSeqRef = useRef(Math.max(0, ...(initialSnapshot?.balls || []).map(ball => ball.seq || 0)));
   const [activeTab, setActiveTab] = useState('live');
   const [authMode, setAuthMode] = useState('login');
+  const [authOpen, setAuthOpen] = useState(false);
   const [auth, setAuth] = useState({ name: '', email: '', password: '' });
+  const [compactScore, setCompactScore] = useState(false);
+  const lastSeqRef = useRef(Math.max(0, ...(initialSnapshot?.balls || []).map(ball => ball.seq || 0)));
+  const chatListRef = useRef(null);
+  const chatPinnedRef = useRef(true);
 
   const refresh = useCallback(async () => {
     try {
       const cursor = lastSeqRef.current;
       const [m, b, l, c, s] = await Promise.all([
-        api(`/api/matches/${MATCH}`), api(`/api/matches/${MATCH}/balls?since=${cursor}`),
-        api(`/api/matches/${MATCH}/leaderboard`), api(`/api/matches/${MATCH}/chat`), api(`/api/matches/${MATCH}/summaries`)
+        api(`/api/matches/${MATCH}`),
+        api(`/api/matches/${MATCH}/balls?since=${cursor}`),
+        api(`/api/matches/${MATCH}/leaderboard`),
+        api(`/api/matches/${MATCH}/chat`),
+        api(`/api/matches/${MATCH}/summaries`)
       ]);
       const allBalls = b.balls || [];
       const allChat = c.messages || [];
@@ -55,21 +66,53 @@ export default function App() {
       lastSeqRef.current = Math.max(lastSeqRef.current, allBalls.reduce((max, ball) => Math.max(max, ball.seq), 0));
       setLeaderboard(l.entries || []);
       setSummaries(s.summaries || []);
-      setChat(old => { const merged = new Map(old.map(message => [message.id, message])); for (const message of allChat) merged.set(message.id, message); return [...merged.values()].sort((a,b) => new Date(a.createdAt)-new Date(b.createdAt)).slice(-50); });
+      setChat(old => {
+        const merged = new Map(old.map(message => [message.id, message]));
+        for (const message of allChat) merged.set(message.id, message);
+        return [...merged.values()].sort((a, b) => new Date(a.createdAt) - new Date(b.createdAt)).slice(-50);
+      });
       const previousSnapshot = readOfflineSnapshot() || initialSnapshot || {};
       const savedBalls = mergeOrderedBalls(previousSnapshot.balls || [], allBalls).slice(-120);
       localStorage.setItem('krikbuzz.offline.snapshot', JSON.stringify({ match: m, balls: savedBalls, leaderboard: l.entries || [], chat: allChat.slice(-30), summaries: s.summaries || [], savedAt: Date.now() }));
-      setOfflineSnapshot(false); setLoadError(''); setLoaded(true);
-    } catch (e) {
+      setOfflineSnapshot(false);
+      setLoadError('');
+      setLoaded(true);
+    } catch (error) {
       try {
         const cached = JSON.parse(localStorage.getItem('krikbuzz.offline.snapshot') || 'null');
-        if (cached) { setMatch(cached.match); setBalls(cached.balls || []); setLeaderboard(cached.leaderboard || []); setChat(cached.chat || []); setSummaries(cached.summaries || []); lastSeqRef.current = Math.max(0, ...(cached.balls || []).map(ball => ball.seq || 0)); setOfflineSnapshot(true); }
-      } catch { setLoadError(e.message); }
-      setLoadError(e.message); setLoaded(true);
+        if (cached) {
+          setMatch(cached.match);
+          setBalls(cached.balls || []);
+          setLeaderboard(cached.leaderboard || []);
+          setChat(cached.chat || []);
+          setSummaries(cached.summaries || []);
+          lastSeqRef.current = Math.max(0, ...(cached.balls || []).map(ball => ball.seq || 0));
+          setOfflineSnapshot(true);
+        }
+      } catch {
+        setLoadError(error.message);
+      }
+      setLoadError(error.message);
+      setLoaded(true);
     }
   }, []);
 
-  useEffect(() => { refresh(); const id = setInterval(refresh, 5000); return () => clearInterval(id); }, [refresh]);
+  useEffect(() => {
+    refresh();
+    const id = setInterval(refresh, 5000);
+    return () => clearInterval(id);
+  }, [refresh]);
+
+  useEffect(() => {
+    const scoreboard = document.querySelector('.scoreboard');
+    if (!scoreboard) return undefined;
+    const compactAt = scoreboard.offsetTop + scoreboard.offsetHeight - 64;
+    const onScroll = () => setCompactScore(window.scrollY >= compactAt);
+    onScroll();
+    window.addEventListener('scroll', onScroll, { passive: true });
+    return () => window.removeEventListener('scroll', onScroll);
+  }, []);
+
   useEffect(() => {
     const Recognition = window.SpeechRecognition || window.webkitSpeechRecognition;
     setVoiceSupported(Boolean(Recognition));
@@ -77,8 +120,14 @@ export default function App() {
     window.addEventListener('beforeinstallprompt', promptInstall);
     return () => window.removeEventListener('beforeinstallprompt', promptInstall);
   }, []);
+
   useEffect(() => {
-    let disposed = false; let timer; let socket; let retryMs = 1000; let syncing = false; const pendingBalls = new Map();
+    let disposed = false;
+    let timer;
+    let socket;
+    let retryMs = 1000;
+    let syncing = false;
+    const pendingBalls = new Map();
     const mergeBallFrames = records => {
       setBalls(old => mergeOrderedBalls(old, records));
       lastSeqRef.current = Math.max(lastSeqRef.current, ...records.map(ball => ball.seq || 0));
@@ -91,146 +140,345 @@ export default function App() {
         const batch = new Map((replay.balls || []).map(ball => [ball.seq, ball]));
         for (const [seq, ball] of pendingBalls) batch.set(seq, ball);
         mergeBallFrames([...batch.values()]);
-      } catch { refresh(); }
-      finally { pendingBalls.clear(); syncing = false; }
+      } catch {
+        refresh();
+      } finally {
+        pendingBalls.clear();
+        syncing = false;
+      }
     };
     const connect = () => {
       if (disposed) return;
       setConnection('connecting');
       socket = new WebSocket(websocketUrl(MATCH, lastSeqRef.current));
-      socket.onopen = () => { if (disposed) return; retryMs = 1000; setConnection('live'); refresh(); };
-      socket.onmessage = (event) => {
+      socket.onopen = () => {
+        if (disposed) return;
+        retryMs = 1000;
+        setConnection('live');
+        refresh();
+      };
+      socket.onmessage = event => {
         try {
-          const msg = JSON.parse(event.data);
-          if (msg.type === 'ball') {
-            if (!Number.isInteger(msg.seq) || msg.seq <= lastSeqRef.current) return;
-            if (syncing || msg.seq > lastSeqRef.current + 1) {
-              pendingBalls.set(msg.seq, msg.ball);
+          const message = JSON.parse(event.data);
+          if (message.type === 'ball') {
+            if (!Number.isInteger(message.seq) || message.seq <= lastSeqRef.current) return;
+            if (syncing || message.seq > lastSeqRef.current + 1) {
+              pendingBalls.set(message.seq, message.ball);
               if (!syncing) catchUp();
               return;
             }
-            lastSeqRef.current = msg.seq;
-            mergeBallFrames([msg.ball]);
+            lastSeqRef.current = message.seq;
+            mergeBallFrames([message.ball]);
           }
-          if (msg.type === 'commentary') setBalls(old => old.map(b => b.seq === msg.seq ? { ...b, commentary: msg.commentary } : b));
-          if (msg.type === 'leaderboard') setLeaderboard(msg.entries || []);
-          if (msg.type === 'innings_summary') setSummaries(old => [msg.summary, ...old.filter(summary => summary.id !== msg.summary.id)].slice(0, 4));
-          if (msg.type === 'chat') setChat(old => [...old.filter(m => m.id !== msg.message.id), msg.message].slice(-50));
-        } catch { /* Ignore malformed frames; reconnect replay and HTTP refresh resynchronize persisted state. */ }
+          if (message.type === 'commentary') setBalls(old => old.map(ball => ball.seq === message.seq ? { ...ball, commentary: message.commentary } : ball));
+          if (message.type === 'leaderboard') setLeaderboard(message.entries || []);
+          if (message.type === 'innings_summary') setSummaries(old => [message.summary, ...old.filter(summary => summary.id !== message.summary.id)].slice(0, 4));
+          if (message.type === 'chat') setChat(old => [...old.filter(item => item.id !== message.message.id), message.message].slice(-50));
+        } catch {
+          refresh();
+        }
       };
       socket.onclose = () => {
-        if (disposed) return; setConnection('reconnecting');
-        timer = setTimeout(connect, retryMs); retryMs = Math.min(retryMs * 2, 30000);
+        if (disposed) return;
+        setConnection('reconnecting');
+        timer = setTimeout(connect, retryMs);
+        retryMs = Math.min(retryMs * 2, 30000);
       };
       socket.onerror = () => socket.close();
     };
     connect();
-    return () => { disposed = true; clearTimeout(timer); if (socket && socket.readyState < WebSocket.CLOSING) socket.close(); };
+    return () => {
+      disposed = true;
+      clearTimeout(timer);
+      if (socket && socket.readyState < WebSocket.CLOSING) socket.close();
+    };
   }, [refresh]);
 
-  const currentOver = useMemo(() => upcomingPredictionOver(balls), [balls]);
+  useLayoutEffect(() => {
+    const list = chatListRef.current;
+    if (list && chatPinnedRef.current) list.scrollTop = list.scrollHeight;
+  }, [chat]);
 
-  async function authenticate(e) {
-    e.preventDefault(); setBusy(true); setNotice('');
+  useEffect(() => {
+    if (!authOpen) return undefined;
+    const onKeyDown = event => { if (event.key === 'Escape') setAuthOpen(false); };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [authOpen]);
+
+  const currentOver = useMemo(() => upcomingPredictionOver(balls), [balls]);
+  const feedGroups = useMemo(() => {
+    const grouped = new Map();
+    for (const ball of balls.slice(-30)) {
+      const key = `${ball.cycle}-${ball.innings}-${ball.overNo}`;
+      if (!grouped.has(key)) grouped.set(key, { cycle: ball.cycle, innings: ball.innings, overNo: ball.overNo, balls: [], runs: 0 });
+      const group = grouped.get(key);
+      group.balls.push(ball);
+      group.runs += scoreValue(ball);
+    }
+    return [...grouped.values()].reverse();
+  }, [balls]);
+
+  async function authenticate(event) {
+    event.preventDefault();
+    setBusy(true);
+    setNotice('');
     try {
       const route = authMode === 'login' ? 'login' : 'signup';
       const body = authMode === 'login' ? { email: auth.email, password: auth.password } : auth;
       const result = await api(`/api/auth/${route}`, { method: 'POST', body: JSON.stringify(body) });
-      sessionStorage.setItem(tokenKey, result.token); sessionStorage.setItem(userKey, JSON.stringify(result.user));
-      setToken(result.token); setUser(result.user); setAuth({ name: '', email: '', password: '' }); setNotice(`Welcome, ${result.user.name}!`);
-    } catch (e2) { setNotice(e2.message); } finally { setBusy(false); }
+      sessionStorage.setItem(tokenKey, result.token);
+      sessionStorage.setItem(userKey, JSON.stringify(result.user));
+      setToken(result.token);
+      setUser(result.user);
+      setAuth({ name: '', email: '', password: '' });
+      setAuthOpen(false);
+      setNotice(`Welcome, ${result.user.name}.`);
+    } catch (error) {
+      setNotice(error.message);
+    } finally {
+      setBusy(false);
+    }
   }
-  function logout() { sessionStorage.removeItem(tokenKey); sessionStorage.removeItem(userKey); sessionStorage.removeItem('krikbuzz.prediction'); setPredictedKey(''); setToken(''); setUser(null); setNotice('Signed out.'); }
-  async function sendChat(e) {
-    e.preventDefault(); if (!token) return setNotice('Sign in to chat.');
-    try { const sent = await api(`/api/matches/${MATCH}/chat`, { method: 'POST', token, body: JSON.stringify({ text: chatText }) }); setChat(old => [...old.filter(m => m.id !== sent.id), sent].slice(-50)); setChatText(''); setNotice('Message sent.'); }
-    catch (e2) { setNotice(e2.message); }
+
+  function logout() {
+    sessionStorage.removeItem(tokenKey);
+    sessionStorage.removeItem(userKey);
+    sessionStorage.removeItem('krikbuzz.prediction');
+    setPredictedKey('');
+    setToken('');
+    setUser(null);
+    setNotice('Signed out.');
   }
-  async function submitPrediction(e) {
-    e.preventDefault(); if (!token) return setNotice('Sign in to predict.');
-    try { const p = await api(`/api/matches/${MATCH}/predictions`, { method: 'POST', token, body: JSON.stringify({ innings: currentOver.innings, over: currentOver.over, bucket }) }); const lockKey = `${user.id}:${p.cycle}:${p.innings}:${p.over}`; setPredictedKey(lockKey); sessionStorage.setItem('krikbuzz.prediction', lockKey); setNotice(`Prediction locked for innings ${p.innings}, over ${p.over + 1}.`); }
-    catch (e2) { setNotice(e2.message); }
+
+  async function sendChat(event) {
+    event.preventDefault();
+    if (!token) {
+      setAuthOpen(true);
+      return;
+    }
+    try {
+      const sent = await api(`/api/matches/${MATCH}/chat`, { method: 'POST', token, body: JSON.stringify({ text: chatText }) });
+      setChat(old => [...old.filter(message => message.id !== sent.id), sent].slice(-50));
+      setChatText('');
+      setNotice('Message sent.');
+    } catch (error) {
+      setNotice(error.message);
+    }
   }
+
+  async function submitPrediction(event) {
+    event.preventDefault();
+    if (!token) {
+      setAuthOpen(true);
+      return;
+    }
+    try {
+      const prediction = await api(`/api/matches/${MATCH}/predictions`, { method: 'POST', token, body: JSON.stringify({ innings: currentOver.innings, over: currentOver.over, bucket }) });
+      const lockKey = `${user.id}:${prediction.cycle}:${prediction.innings}:${prediction.over}`;
+      setPredictedKey(lockKey);
+      sessionStorage.setItem('krikbuzz.prediction', lockKey);
+      setNotice(`Prediction locked for innings ${prediction.innings}, over ${prediction.over + 1}.`);
+    } catch (error) {
+      setNotice(error.message);
+    }
+  }
+
   function startVoiceAsk() {
     const Recognition = window.SpeechRecognition || window.webkitSpeechRecognition;
-    if (!Recognition) return setNotice('Voice input is not supported in this browser.');
+    if (!Recognition) {
+      setAskError('Voice input is not supported in this browser.');
+      return;
+    }
     const recognition = new Recognition();
     recognition.lang = 'en-IN';
     recognition.interimResults = false;
     recognition.maxAlternatives = 1;
     recognition.onstart = () => setVoiceListening(true);
     recognition.onend = () => setVoiceListening(false);
-    recognition.onerror = () => { setVoiceListening(false); setNotice('Voice input could not start. Check microphone permission and try again.'); };
+    recognition.onerror = () => {
+      setVoiceListening(false);
+      setAskError('Voice input could not start. Check microphone permission and try again.');
+    };
     recognition.onresult = event => setAskText(event.results[0][0].transcript.slice(0, 300));
     recognition.start();
   }
+
   async function togglePush() {
-    if (!token) return setNotice('Sign in to enable wicket alerts.');
-    if (!('serviceWorker' in navigator) || !('PushManager' in window) || !('Notification' in window)) return setNotice('Push notifications are not supported in this browser.');
+    if (!token) {
+      setAuthOpen(true);
+      return;
+    }
+    if (!('serviceWorker' in navigator) || !('PushManager' in window) || !('Notification' in window)) {
+      setNotice('Push notifications are not supported in this browser.');
+      return;
+    }
     try {
       const registration = await navigator.serviceWorker.ready;
       const existing = await registration.pushManager.getSubscription();
       if (existing && pushEnabled) {
         await api('/api/push/subscriptions', { method: 'DELETE', token, body: JSON.stringify({ endpoint: existing.endpoint }) });
-        await existing.unsubscribe(); setPushEnabled(false); setNotice('Wicket alerts turned off.'); return;
+        await existing.unsubscribe();
+        setPushEnabled(false);
+        setNotice('Wicket alerts turned off.');
+        return;
       }
       const permission = await Notification.requestPermission();
-      if (permission !== 'granted') return setNotice('Notification permission was not granted.');
+      if (permission !== 'granted') {
+        setNotice('Notification permission was not granted.');
+        return;
+      }
       const { publicKey } = await api('/api/push/public-key');
       const normalizedKey = publicKey.replace(/-/g, '+').replace(/_/g, '/').padEnd(Math.ceil(publicKey.length / 4) * 4, '=');
       const applicationServerKey = Uint8Array.from(atob(normalizedKey), character => character.charCodeAt(0));
       const subscription = existing || await registration.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey });
       const encode = value => btoa(String.fromCharCode(...new Uint8Array(value))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/g, '');
       await api('/api/push/subscriptions', { method: 'POST', token, body: JSON.stringify({ endpoint: subscription.endpoint, p256dh: encode(subscription.getKey('p256dh')), auth: encode(subscription.getKey('auth')), matchId: MATCH }) });
-      setPushEnabled(true); setNotice('Wicket alerts are on for this device.');
-    } catch (error) { setNotice(error.message); }
+      setPushEnabled(true);
+      setNotice('Wicket alerts are on for this device.');
+    } catch (error) {
+      setNotice(error.message);
+    }
   }
+
   async function installApp() {
     if (!installPrompt) return;
     await installPrompt.prompt();
     setInstallPrompt(null);
   }
-  async function askMatch(e) {
-    e.preventDefault(); setAskAnswer('Thinking…');
+
+  async function askMatch(event) {
+    event?.preventDefault();
+    if (!askText.trim() || askBusy) return;
+    setAskBusy(true);
+    setAskError('');
+    setAskAnswer('');
     try {
       const result = await api(`/api/matches/${MATCH}/ask`, { method: 'POST', body: JSON.stringify({ question: askText }) });
       setAskAnswer(result.answer);
-      if (voiceRead && 'speechSynthesis' in window) { window.speechSynthesis.cancel(); window.speechSynthesis.speak(new SpeechSynthesisUtterance(result.answer)); }
-    } catch (e2) { setAskAnswer(e2.message); }
+      if (voiceRead && 'speechSynthesis' in window) {
+        window.speechSynthesis.cancel();
+        window.speechSynthesis.speak(new SpeechSynthesisUtterance(result.answer));
+      }
+    } catch (error) {
+      setAskError(error.message || 'The answer could not be loaded. Try again.');
+    } finally {
+      setAskBusy(false);
+    }
   }
+
   async function simulate() {
-    try { await api(`/api/matches/${MATCH}/simulate`, { method: 'POST', token, body: JSON.stringify({ count: 1 }) }); setNotice('Delivery simulated.'); }
-    catch (e) { setNotice(e.message); }
+    try {
+      await api(`/api/matches/${MATCH}/simulate`, { method: 'POST', token, body: JSON.stringify({ count: 1 }) });
+      setNotice('Delivery simulated.');
+    } catch (error) {
+      setNotice(error.message);
+    }
   }
 
   const score = match?.score || { runs: 0, wickets: 0, overs: '0.0', runRate: 0, innings: [] };
-  const latest = [...balls].reverse().slice(0, 9);
   const activePredictionKey = `${user?.id || 'guest'}:${currentOver.cycle}:${currentOver.innings}:${currentOver.over}`;
   const predictionLocked = predictedKey === activePredictionKey;
 
+  function rememberChatPosition(event) {
+    const list = event.currentTarget;
+    chatPinnedRef.current = list.scrollHeight - list.scrollTop - list.clientHeight < 48;
+  }
+
   return <div className="app-shell">
-    <header className="topbar"><a className="brand" href="#top" aria-label="KrikBuzz home"><span className="brand-mark">K</span><span>KRIK<span className="brand-accent">BUZZ</span><small>LIVE CRICKET CENTRE</small></span></a><nav className="primary-nav" aria-label="Page sections"><a href="#score">Match</a><a href="#feed">Ball by ball</a><a href="#fans">Fan zone</a></nav><div className="top-actions">{installPrompt&&<button className="install-button" onClick={installApp}>Install</button>}<span className={`live-pill ${connection === 'live' ? '' : 'muted'}`}><i /> {connection === 'live' ? 'LIVE' : connection.toUpperCase()}</span>{user ? <div className="user-chip"><span className="avatar">{user.name?.[0]?.toUpperCase()}</span><span>{user.name}<small>{user.role}</small></span><button className="ghost small" onClick={logout}>Sign out</button></div> : <a className="nav-signin" href="#account">Sign in</a>}</div></header>
+    <header className="topbar">
+      <a className="brand" href="#top" aria-label="Krikbuzz home"><span className="brand-mark">K</span><span className="brand-name">Krikbuzz</span></a>
+      <nav className="primary-nav" aria-label="Match sections"><a href="#score">Match</a><a href="#feed">Commentary</a><a href="#fan-chat">Fan chat</a></nav>
+      <div className="top-actions">
+        {installPrompt && <button className="button button-secondary install-button" onClick={installApp}>Install app</button>}
+        {user?.role === 'ADMIN' && <button className="button button-secondary" onClick={simulate}>Simulate ball</button>}
+        <span className={`live-indicator ${connection}`}><span />{connection === 'live' ? 'Live' : connection === 'connecting' ? 'Connecting' : 'Reconnecting'}</span>
+        {user ? <div className="user-actions"><span className="user-name">{user.name}</span><button className="button button-quiet" onClick={logout}>Sign out</button></div> : <button className="button button-primary" onClick={() => setAuthOpen(true)}>Sign in</button>}
+      </div>
+    </header>
+
     <main id="top" className="page">
-      {connection !== 'live' && <div className="reconnecting-banner" role="status">{connection === 'connecting' ? 'Connecting to live match…' : 'Connection interrupted. Reconnecting and replaying missed balls…'}</div>}
-      {offlineSnapshot&&<div className="offline-banner" role="status">Offline scorecard · showing saved match data from {new Date(JSON.parse(localStorage.getItem('krikbuzz.offline.snapshot')||'{"savedAt":0}').savedAt||0).toLocaleTimeString()}</div>}
-      {loadError&&!offlineSnapshot&&<div className="error-banner" role="alert"><span>Live data is unavailable: {loadError}</span><button onClick={refresh}>Try again</button></div>}
-      <section className="hero-row"><div><div className="eyebrow"><span className="pulse"/> MATCH CENTRE <span className="dot-sep">•</span> {match?.status || 'LOADING'}</div><h1>India <span className="versus">vs</span> Australia</h1><p className="subhead">Demo Match <span className="dot-sep">•</span> Cycle 1 <span className="dot-sep">•</span> A live fan experience</p></div>{user?.role === 'ADMIN' && <button className="button button-lime" onClick={simulate}>＋ Simulate ball</button>}</section>
-      {notice && <div className="notice" role="status"><span>{notice}</span><button aria-label="Dismiss message" onClick={() => setNotice('')}>×</button></div>}
-      <Scoreboard score={score} balls={balls} currentOver={currentOver} loaded={loaded} connection={connection} />
-      <nav className="mobile-tabs" aria-label="Match centre sections">{[['live','Live'],['predict','Predict'],['fans','Fans'],['ask','Ask']].map(([id,label])=><button key={id} type="button" aria-pressed={activeTab===id} className={activeTab===id?'active':''} onClick={()=>setActiveTab(id)}>{label}</button>)}</nav>
-      <div className="content-grid">
-        <section data-mobile-tab="live" data-active={activeTab==='live'} className="panel feed-panel" id="feed"><div className="panel-head"><div><span className="panel-kicker">BALL BY BALL</span><h2>Live feed</h2></div><span className="count-tag">{balls.length} deliveries</span></div><InningsSummary summary={summaries[0]}/><div className="feed-list">{!loaded ? <div className="empty-state">Loading live feed…</div> : latest.length ? latest.map(ball => <article className="feed-item" key={ball.seq}><div className="feed-over">{ball.innings}.{ball.overNo + 1}<small>{ball.legalBallNo ? ` · ${ball.legalBallNo}` : ' · extra'}</small></div><div className="feed-body"><div className="feed-topline"><span className="player-name">{ball.batter}</span><span className="feed-sep">to</span><span className="player-name">{ball.bowler}</span>{ball.isWicket && <span className="event-tag wicket">WICKET</span>}{ball.extraType && <span className="event-tag">{ball.extraType.replace('_',' ')}</span>}</div><p>{ball.commentary || (ball.runsBat === 4 ? 'FOUR!' : ball.runsBat === 6 ? 'SIX!' : `${ball.runsBat + ball.extraRuns} run${ball.runsBat + ball.extraRuns === 1 ? '' : 's'} off the delivery`)}</p><small className="seq-label">SEQ {ball.seq}</small></div><div className={`run-badge ${ball.isWicket ? 'out' : ''}`}>{ball.isWicket ? 'W' : ball.runsBat + ball.extraRuns}</div></article>) : <div className="empty-state">Waiting for the first delivery…</div>}</div></section>
-        <aside className="right-column">
-          <section data-mobile-tab="predict" data-active={activeTab==='predict'} className="panel account-panel" id="account">{user ? <><div className="panel-head"><div><span className="panel-kicker">YOUR FAN ACCOUNT</span><h2>Welcome, {user.name.split(' ')[0]}</h2></div><span className="profile-icon">{user.role === 'ADMIN' ? '★' : '✦'}</span></div><p className="muted-copy">Your account is ready. Make a prediction before the next over begins.</p><button className="button button-outline full push-toggle" onClick={togglePush}>{pushEnabled?'Turn off wicket alerts':'Enable wicket alerts'}</button></> : <><div className="panel-head"><div><span className="panel-kicker">JOIN THE CROWD</span><h2>{authMode === 'login' ? 'Welcome back' : 'Create account'}</h2></div><span className="profile-icon">✦</span></div><div className="auth-tabs"><button className={authMode==='login'?'selected':''} onClick={()=>setAuthMode('login')}>Sign in</button><button className={authMode==='signup'?'selected':''} onClick={()=>setAuthMode('signup')}>Sign up</button></div><form className="stack-form" onSubmit={authenticate}>{authMode==='signup'&&<input aria-label="Your name" placeholder="Your name" required maxLength="100" value={auth.name} onChange={e=>setAuth({...auth,name:e.target.value})}/>}<input aria-label="Email address" type="email" placeholder="Email address" required value={auth.email} onChange={e=>setAuth({...auth,email:e.target.value})}/><input aria-label="Password" type="password" placeholder="Password (8+ characters)" required minLength="8" value={auth.password} onChange={e=>setAuth({...auth,password:e.target.value})}/><button className="button button-lime full" disabled={busy}>{busy?'Please wait…':authMode==='login'?'Sign in →':'Create fan account →'}</button></form></>}</section>
-          <section data-mobile-tab="predict" data-active={activeTab==='predict'} className="panel prediction-panel"><div className="panel-head"><div><span className="panel-kicker">FAN PREDICTION</span><h2>Call the over</h2></div><span className="prediction-icon">↗</span></div><p className="muted-copy">Predict total runs in the upcoming over. One locked pick per over.</p><div className="over-target">INNINGS {currentOver.innings}<b>{currentOver.unavailable?'NO NEXT OVER':'OVER '+(currentOver.over+1)}</b></div><form onSubmit={submitPrediction}><div className="bucket-row">{['0-5','6-10','11+'].map(b=><button type="button" key={b} className={`bucket ${bucket===b?'active':''}`} onClick={()=>setBucket(b)}>{b}<small>{b==='0-5'?'SAFE':b==='6-10'?'SOLID':'BIG'}</small></button>)}</div><button className="button button-outline full" disabled={!token||predictionLocked||currentOver.unavailable}>{predictionLocked?'Prediction locked ✓':currentOver.unavailable?'Innings in progress':!token?'Sign in to predict':'Lock prediction'}</button>{predictionLocked&&<p className="locked-note" role="status">Your pick is locked for this over. Your points will appear after it completes.</p>}</form></section>
-          <section data-mobile-tab="predict" data-active={activeTab==='predict'} className="panel leaderboard-panel"><div className="panel-head"><div><span className="panel-kicker">FAN LEAGUE</span><h2>Leaderboard</h2></div><span className="trophy">♛</span></div>{leaderboard.length ? leaderboard.slice(0,5).map((entry,index)=><div className="leader-row" key={entry.userId}><span className={`rank ${index===0?'gold':''}`}>{String(index+1).padStart(2,'0')}</span><span className="leader-avatar">{entry.name?.[0]?.toUpperCase()}</span><span className="leader-name">{entry.name}</span><b>{entry.points}<small> pts</small></b></div>) : <div className="empty-small">{loaded?'Leaderboard points appear after an over completes.':'Loading leaderboard…'}</div>}</section>
+      <Scoreboard score={score} balls={balls} currentOver={currentOver} loaded={loaded} connection={connection} compact={compactScore} />
+      <nav className="mobile-tabs" aria-label="Match centre sections">
+        {[["live", "Live"], ["predict", "Predict"], ["chat", "Chat"], ["ask", "Ask"]].map(([id, label]) => <button key={id} type="button" aria-pressed={activeTab === id} className={activeTab === id ? 'active' : ''} onClick={() => setActiveTab(id)}>{label}</button>)}
+      </nav>
+      {notice && <div className="notice" role="status"><span>{notice}</span><button aria-label="Dismiss notice" onClick={() => setNotice('')}>×</button></div>}
+      {connection !== 'live' && <div className="status-banner" role="status">{connection === 'connecting' ? 'Connecting to live match…' : 'Connection interrupted. Reconnecting and replaying missed deliveries…'}</div>}
+      {offlineSnapshot && <div className="status-banner offline" role="status">Offline scorecard · showing saved match data from {new Date(JSON.parse(localStorage.getItem('krikbuzz.offline.snapshot') || '{"savedAt":0}').savedAt || 0).toLocaleTimeString()}</div>}
+      {loadError && !offlineSnapshot && <div className="status-banner error" role="alert"><span>Live data is unavailable: {loadError}</span><button className="button button-secondary" onClick={refresh}>Retry</button></div>}
+
+      <div className="match-layout">
+        <section data-mobile-tab="live" data-active={activeTab === 'live'} className="panel commentary-panel" id="feed" aria-labelledby="commentary-title">
+          <div className="section-heading"><h1 id="commentary-title">Ball by ball</h1><span className="section-meta">{balls.length} recorded deliveries</span></div>
+          <InningsSummary summary={summaries[0]} />
+          {!loaded ? <div className="empty-state">Loading commentary…</div> : feedGroups.length ? <div className="commentary-groups">
+            {feedGroups.map(group => <section className="over-group" key={`${group.cycle}-${group.innings}-${group.overNo}`}>
+              <div className="over-heading"><span>Over {group.overNo + 1}</span><span>{group.runs} runs</span></div>
+              {group.balls.map(ball => <article className={`delivery-row ${ball.isWicket ? 'is-wicket' : ball.runsBat === 4 ? 'is-four' : ball.runsBat === 6 ? 'is-six' : 'is-dot'}`} key={ball.seq}>
+                <span className="delivery-number">{deliveryNotation(ball)}</span>
+                <div className="delivery-copy">
+                  <div className="delivery-title"><strong>{ball.bowler}</strong><span>to</span><strong>{ball.batter}</strong>{ball.isWicket && <span className="delivery-tag wicket">Wicket</span>}{ball.extraType && <span className="delivery-tag extra">{extraLabel(ball.extraType)}</span>}</div>
+                  <p>{ball.commentary || (ball.isWicket ? `${ball.batter} is out.` : ball.runsBat === 4 ? 'Four.' : ball.runsBat === 6 ? 'Six.' : `${scoreValue(ball)} ${scoreValue(ball) === 1 ? 'run' : 'runs'} from the delivery.`)}</p>
+                </div>
+                <span className={`delivery-runs ${ball.isWicket ? 'wicket' : ball.runsBat === 4 ? 'four' : ball.runsBat === 6 ? 'six' : ''}`}>{ball.isWicket ? 'W' : scoreValue(ball)}</span>
+              </article>)}
+            </section>)}
+          </div> : <div className="empty-state">{loadError ? 'Live commentary is unavailable.' : 'Waiting for the first delivery.'}</div>}
+        </section>
+
+        <aside className="right-rail">
+          <section data-mobile-tab="predict" data-active={activeTab === 'predict'} className="panel prediction-panel" aria-labelledby="prediction-title">
+            <div className="section-heading"><h2 id="prediction-title">Predict the over</h2><span className="section-meta">{currentOver.unavailable ? 'No next over' : `Innings ${currentOver.innings} · Over ${currentOver.over + 1}`}</span></div>
+            <p className="section-copy">Choose the total runs before the over begins.</p>
+            <form onSubmit={submitPrediction}>
+              <div className="bucket-row">{['0-5', '6-10', '11+'].map(value => <button type="button" key={value} className={`bucket ${bucket === value ? 'active' : ''}`} aria-pressed={bucket === value} onClick={() => setBucket(value)}>{value}</button>)}</div>
+              <button className="button button-primary full" disabled={predictionLocked || currentOver.unavailable}>{predictionLocked ? 'Prediction locked' : currentOver.unavailable ? 'Innings in progress' : token ? 'Lock prediction' : 'Sign in to predict'}</button>
+              {predictionLocked && <p className="inline-note" role="status">Your pick is locked. Points appear after the over completes.</p>}
+            </form>
+            <button className="button button-secondary full push-toggle" onClick={togglePush}>{pushEnabled ? 'Turn off wicket alerts' : token ? 'Enable wicket alerts' : 'Sign in for wicket alerts'}</button>
+          </section>
+
+          <section data-mobile-tab="predict" data-active={activeTab === 'predict'} className="panel leaderboard-panel" aria-labelledby="leaderboard-title">
+            <div className="section-heading"><h2 id="leaderboard-title">Leaderboard</h2><span className="section-meta">Top fans</span></div>
+            {leaderboard.length ? <ol className="leaderboard-list">{leaderboard.slice(0, 5).map((entry, index) => <li className={`leader-row ${index === 0 ? 'leader-top' : ''}`} key={entry.userId}><span className="leader-rank">{String(index + 1).padStart(2, '0')}</span><span className="leader-name">{entry.name}</span><strong>{entry.points}<small> pts</small></strong></li>)}</ol> : <div className="empty-state compact-empty">{loaded ? 'Points appear after an over is scored.' : 'Loading leaderboard…'}</div>}
+          </section>
+
+          <section data-mobile-tab="ask" data-active={activeTab === 'ask'} className="panel ask-panel" aria-labelledby="ask-title">
+            <div className="section-heading"><h2 id="ask-title">Ask the match</h2></div>
+            <p className="section-copy">Answers use recorded match facts.</p>
+            <div className="suggestions" aria-label="Suggested questions">
+              {[["Top scorer", "Who is the top scorer?"], ["Current score", "What is the current score?"], ["Current over", "What over is now?"], ["Last ball", "What happened on the last ball?"]].map(([label, question]) => <button type="button" key={label} className="suggestion" onClick={() => setAskText(question)}>{label}</button>)}
+            </div>
+            <form className="ask-form" onSubmit={askMatch}>
+              <div className="ask-input-wrap"><input aria-label="Ask a match question" value={askText} maxLength="300" onChange={event => setAskText(event.target.value)} placeholder="Ask about the match"/><button type="button" className={`mic-button ${voiceListening ? 'listening' : ''}`} onClick={startVoiceAsk} aria-label={voiceSupported ? voiceListening ? 'Stop voice input' : 'Ask by voice' : 'Voice input unavailable'} disabled={!voiceSupported || voiceListening}><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M12 14a3 3 0 0 0 3-3V6a3 3 0 0 0-6 0v5a3 3 0 0 0 3 3Zm5-3a5 5 0 0 1-10 0H5a7 7 0 0 0 6 6.93V21h2v-3.07A7 7 0 0 0 19 11h-2Z" fill="currentColor"/></svg></button></div>
+              <button className="button button-primary" disabled={!askText.trim() || askBusy}>{askBusy ? 'Asking…' : 'Ask'}</button>
+            </form>
+            <div className="ask-tools"><label><input type="checkbox" checked={voiceRead} onChange={event => setVoiceRead(event.target.checked)}/> Read answer aloud</label></div>
+            {askBusy && <div className="ask-result" role="status">Checking the scorecard…</div>}
+            {askError && <div className="ask-result error" role="alert"><span>{askError}</span><button className="button button-secondary" onClick={() => askMatch()}>Retry</button></div>}
+            {askAnswer && <div className="ask-result" aria-live="polite"><strong>Answer</strong><p>{askAnswer}</p></div>}
+          </section>
+
+          <section data-mobile-tab="chat" data-active={activeTab === 'chat'} className="panel chat-panel" id="fan-chat" aria-labelledby="chat-title">
+            <div className="section-heading"><h2 id="chat-title">Fan chat</h2><span className="section-meta">{chat.length} recent</span></div>
+            <div className="chat-list" ref={chatListRef} onScroll={rememberChatPosition} aria-live="polite">
+              {chat.length ? chat.slice(-50).map(message => <article className="chat-message" key={message.id}><strong>{message.name}</strong><p>{message.text}</p></article>) : <div className="empty-state compact-empty">{loaded ? 'Be the first to cheer on the team.' : 'Loading chat…'}</div>}
+            </div>
+            <form className="chat-form" onSubmit={sendChat}><input aria-label="Chat message" value={chatText} maxLength="300" onChange={event => setChatText(event.target.value)} placeholder={token ? 'Write a message' : 'Sign in to join the chat'} /><button className="button button-primary" disabled={!chatText.trim()}>Send</button></form>
+            <p className="inline-note">Community guidelines apply · 5 messages per 10 seconds</p>
+          </section>
         </aside>
       </div>
-      <div className="lower-grid">
-        <section data-mobile-tab="fans" data-active={activeTab==='fans'} className="panel chat-panel" id="fans"><div className="panel-head"><div><span className="panel-kicker">FAN ZONE</span><h2>Match chat</h2></div><span className="count-tag">{chat.length} recent</span></div><div className="chat-list">{chat.length ? chat.slice(-8).map(m=><div className="chat-line" key={m.id}><span className="chat-avatar">{m.name?.[0]?.toUpperCase()}</span><div><b>{m.name}</b><p>{m.text}</p></div></div>) : <div className="empty-state">{loaded?'Be the first to cheer on the team.':'Loading recent chat…'}</div>}</div><form className="chat-form" onSubmit={sendChat}><input aria-label="Chat message" value={chatText} maxLength="300" onChange={e=>setChatText(e.target.value)} placeholder={token?'Send a message to the fans…':'Sign in to join the chat'} disabled={!token}/><button className="send-button" disabled={!token||!chatText.trim()}>Send ↗</button></form><small className="fine-print">Community guidelines apply · 5 messages per 10 seconds</small></section>
-        <section data-mobile-tab="ask" data-active={activeTab==='ask'} className="panel ask-panel"><div className="panel-head"><div><span className="panel-kicker">ASK THE MATCH · AI</span><h2>Curious about the numbers?</h2></div><span className="ai-spark">✳</span></div><p className="muted-copy">Ask about match facts and stats. Answers are grounded in the live score data.</p><div className="suggestions"><button onClick={()=>setAskText('Who is the top scorer?')}>Top scorer?</button><button onClick={()=>setAskText('Who is the best bowler?')}>Best bowler?</button><button onClick={()=>setAskText('What is the current score?')}>Current score?</button><button onClick={()=>setAskText('What over is now?')}>Current over?</button><button onClick={()=>setAskText('Who is the current player?')}>Current players?</button><button onClick={()=>setAskText('How many runs in the current over?')}>Runs this over?</button><button onClick={()=>setAskText('How many wickets?')}>Wickets?</button><button onClick={()=>setAskText('How many sixes?')}>Sixes?</button><button onClick={()=>setAskText('How many extras?')}>Extras?</button><button onClick={()=>setAskText('Give the innings totals.')}>Innings totals?</button><button onClick={()=>setAskText('What happened on the last ball?')}>Last ball?</button></div><div className="ask-voice-tools">{voiceSupported&&<button type="button" className={`voice-button ${voiceListening?'listening':''}`} onClick={startVoiceAsk} aria-pressed={voiceListening}>{voiceListening?'Listening…':'🎙 Ask by voice'}</button>}<label className="read-aloud"><input type="checkbox" checked={voiceRead} onChange={e=>setVoiceRead(e.target.checked)}/> Read answer aloud</label></div><form className="ask-form" onSubmit={askMatch}><input aria-label="Ask the match question" value={askText} maxLength="300" onChange={e=>setAskText(e.target.value)} placeholder="Ask a match question…"/><button className="send-button" disabled={!askText.trim()}>Ask ↗</button></form>{askAnswer&&<div className="answer-box"><span>AI MATCH ANSWER</span><p>{askAnswer}</p></div>}<small className="fine-print">Only answers supported by recorded match facts are returned.</small></section>
-      </div>
-      <footer><span className="footer-brand">KRIKBUZZ LIVE</span><span>Built for the fans, one ball at a time.</span><span className="connection-foot">● {connection === 'live' ? 'Connected live' : 'Reconnecting'}</span></footer>
+
+      <footer className="page-footer"><span>Krikbuzz Live</span><span className={`footer-status ${connection}`}>{connection === 'live' ? 'Live connection' : connection === 'connecting' ? 'Connecting' : 'Reconnecting'}</span></footer>
     </main>
+
+    {authOpen && <div className="modal-backdrop" onMouseDown={event => { if (event.target === event.currentTarget) setAuthOpen(false); }}>
+      <section className="auth-modal" role="dialog" aria-modal="true" aria-labelledby="auth-title">
+        <div className="section-heading"><h2 id="auth-title">{authMode === 'login' ? 'Sign in' : 'Create an account'}</h2><button className="button button-quiet close-modal" onClick={() => setAuthOpen(false)} aria-label="Close sign-in dialog">Close</button></div>
+        <div className="auth-tabs"><button className={authMode === 'login' ? 'selected' : ''} onClick={() => setAuthMode('login')}>Sign in</button><button className={authMode === 'signup' ? 'selected' : ''} onClick={() => setAuthMode('signup')}>Create account</button></div>
+        <form className="auth-form" onSubmit={authenticate}>{authMode === 'signup' && <input aria-label="Your name" placeholder="Your name" required maxLength="100" value={auth.name} onChange={event => setAuth({ ...auth, name: event.target.value })}/>}<input aria-label="Email address" type="email" placeholder="Email address" required value={auth.email} onChange={event => setAuth({ ...auth, email: event.target.value })}/><input aria-label="Password" type="password" placeholder="Password" required minLength="8" value={auth.password} onChange={event => setAuth({ ...auth, password: event.target.value })}/><button className="button button-primary full" disabled={busy}>{busy ? 'Please wait…' : authMode === 'login' ? 'Sign in' : 'Create account'}</button></form>
+      </section>
+    </div>}
   </div>;
 }

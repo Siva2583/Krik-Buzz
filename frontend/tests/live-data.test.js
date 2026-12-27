@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { upcomingPredictionOver, mergeOrderedBalls } from '../src/lib/live-data.js';
+import { upcomingPredictionOver, mergeOrderedBalls, sumInningsScore, deliveryNotation } from '../src/lib/live-data.js';
 
 test('empty feed points to the first over', () => {
   assert.deepEqual(upcomingPredictionOver([]), { cycle: 1, innings: 1, over: 0, unavailable: false });
@@ -22,6 +22,26 @@ test('an ended first innings advances to innings two', () => {
 test('a started final over has no prediction target after it', () => {
   const balls = [{ seq: 1, cycle: 1, innings: 1, overNo: 19, legalBallNo: 2, isLegal: true }];
   assert.equal(upcomingPredictionOver(balls).unavailable, true);
+});
+
+test('headline total sums runs and wickets from the active cycle innings', () => {
+  assert.deepEqual(sumInningsScore({
+    runs: 40,
+    wickets: 2,
+    innings: [
+      { innings: 1, runs: 145, wickets: 5 },
+      { innings: 2, runs: 40, wickets: 2 }
+    ]
+  }), { runs: 185, wickets: 7 });
+});
+
+test('headline total falls back when per-innings facts are unavailable', () => {
+  assert.deepEqual(sumInningsScore({ runs: 12, wickets: 1 }), { runs: 12, wickets: 1 });
+});
+
+test('delivery notation uses one-based over and legal-ball position', () => {
+  assert.equal(deliveryNotation({ overNo: 16, legalBallNo: 2 }), '17.2');
+  assert.equal(deliveryNotation({ overNo: 16, legalBallNo: 0, extraType: 'WIDE' }), '17.0');
 });
 
 test('ball replay sorts and merges commentary without duplicates', () => {
