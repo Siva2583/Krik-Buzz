@@ -28,9 +28,11 @@ Krikbuzz Live brings those needs together in one real-time match centre: a live 
 
 ## Architecture
 
-The diagram is a standalone SVG: [Open the complete system-flow diagram](docs/architecture.svg).
+The diagram is an animated, standalone SVG. Moving dashes and event dots trace the main data paths; animation is disabled when the viewer requests reduced motion. Add or edit it at **`architecture.svg`** in the repository root. The image below links to that exact file.
 
-![Krikbuzz Live architecture and event flow](docs/architecture.svg)
+![Animated Krikbuzz Live architecture and event flow](architecture.svg)
+
+[Open or download `architecture.svg`](architecture.svg).
 
 ### Event path
 
@@ -165,7 +167,7 @@ The example is a shape illustration; live player names, outcomes, and sequence v
 │   │   └── retention/               # Completed-cycle retention policy
 │   ├── src/main/resources/db/migration/
 │   └── scripts/                     # Contract and multi-client WebSocket checks
-├── docs/architecture.svg            # Standalone architecture and flow diagram
+├── architecture.svg            # Animated architecture and live event-flow diagram
 ├── Dockerfile
 └── render.yaml
 ```
