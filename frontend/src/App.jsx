@@ -59,11 +59,22 @@ export default function App() {
         api(`/api/matches/${MATCH}/chat`),
         api(`/api/matches/${MATCH}/summaries`)
       ]);
-      const allBalls = b.balls || [];
+      let allBalls = b.balls || [];
+      let replaceBallHistory = false;
+      if (cursor > 0 && allBalls.length === 0) {
+        const replay = await api(`/api/matches/${MATCH}/balls?since=0`);
+        const fullHistory = replay.balls || [];
+        const serverMaxSeq = fullHistory.reduce((max, ball) => Math.max(max, ball.seq || 0), 0);
+        if (serverMaxSeq < cursor) {
+          allBalls = fullHistory;
+          replaceBallHistory = true;
+          lastSeqRef.current = serverMaxSeq;
+        }
+      }
       const allChat = c.messages || [];
       setMatch(m);
-      setBalls(old => mergeOrderedBalls(old, allBalls));
-      lastSeqRef.current = Math.max(lastSeqRef.current, allBalls.reduce((max, ball) => Math.max(max, ball.seq), 0));
+      setBalls(old => replaceBallHistory ? allBalls : mergeOrderedBalls(old, allBalls));
+      if (!replaceBallHistory) lastSeqRef.current = Math.max(lastSeqRef.current, allBalls.reduce((max, ball) => Math.max(max, ball.seq), 0));
       setLeaderboard(l.entries || []);
       setSummaries(s.summaries || []);
       setChat(old => {
@@ -72,7 +83,7 @@ export default function App() {
         return [...merged.values()].sort((a, b) => new Date(a.createdAt) - new Date(b.createdAt)).slice(-50);
       });
       const previousSnapshot = readOfflineSnapshot() || initialSnapshot || {};
-      const savedBalls = mergeOrderedBalls(previousSnapshot.balls || [], allBalls).slice(-120);
+      const savedBalls = (replaceBallHistory ? allBalls : mergeOrderedBalls(previousSnapshot.balls || [], allBalls)).slice(-120);
       localStorage.setItem('krikbuzz.offline.snapshot', JSON.stringify({ match: m, balls: savedBalls, leaderboard: l.entries || [], chat: allChat.slice(-30), summaries: s.summaries || [], savedAt: Date.now() }));
       setOfflineSnapshot(false);
       setLoadError('');
