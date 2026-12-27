@@ -1,0 +1,160 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 800" role="img" aria-labelledby="title desc">
+  <title id="title">Krikbuzz Live event flow</title>
+  <desc id="desc">A dark, compact live-flow diagram. The demo simulator commits sequenced balls to PostgreSQL, then publishes them through WebSocket to fans. Reconnecting clients replay after their last sequence. Supporting service lanes show AI commentary, predictions, moderated chat, grounded Ask, leaderboard, summaries, Redis, Kafka, and wicket push.</desc>
+  <defs>
+    <marker id="arrowGreen" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0 0L8 4L0 8Z" fill="#13d778"/></marker>
+    <marker id="arrowGold" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0 0L8 4L0 8Z" fill="#d5a447"/></marker>
+    <marker id="arrowMuted" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0 0L8 4L0 8Z" fill="#64766d"/></marker>
+    <style>
+      text{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;fill:#dce5df}
+      .title{font-size:23px;font-weight:800;letter-spacing:3px;fill:#d5a447}
+      .subtitle{font-size:9px;letter-spacing:1.25px;fill:#83958b}
+      .eyebrow{font-size:9px;font-weight:700;letter-spacing:1.5px;fill:#84978c}
+      .panel{fill:#0a110d;stroke:#23372c;stroke-width:1}
+      .panelGreen{fill:#0b1711;stroke:#1c5538;stroke-width:1}
+      .panelGold{fill:#15130c;stroke:#5d4821;stroke-width:1}
+      .panelMuted{fill:#0c100e;stroke:#36443c;stroke-width:1}
+      .headGreen{font-size:10px;font-weight:800;letter-spacing:1.2px;fill:#13d778}
+      .headGold{font-size:10px;font-weight:800;letter-spacing:1.2px;fill:#d5a447}
+      .headSoft{font-size:10px;font-weight:800;letter-spacing:1.1px;fill:#9ed0ad}
+      .label{font-size:10px;font-weight:800;letter-spacing:.35px;fill:#e1e7e2}
+      .copy{font-size:8.5px;fill:#a5b2aa}
+      .tiny{font-size:7.5px;fill:#718278}
+      .state{fill:#09110d;stroke:#28714b;stroke-width:1.3}
+      .stateGold{fill:#11110b;stroke:#94702d;stroke-width:1.3}
+      .actor{fill:#0a1510;stroke:#254332;stroke-width:1}
+      .actorGold{fill:#121109;stroke:#55441f;stroke-width:1}
+      .rule{stroke:#26362c;stroke-width:1}
+      .arrow{fill:none;stroke:#13d778;stroke-width:1.45;marker-end:url(#arrowGreen)}
+      .arrowGold{fill:none;stroke:#d5a447;stroke-width:1.25;marker-end:url(#arrowGold)}
+      .arrowMuted{fill:none;stroke:#64766d;stroke-width:1.1;marker-end:url(#arrowMuted)}
+      .flow{fill:none;stroke:#13d778;stroke-width:3;stroke-dasharray:3 11;stroke-linecap:round;opacity:.88;animation:flow 1s linear infinite}
+      .flowGold{fill:none;stroke:#d5a447;stroke-width:2.4;stroke-dasharray:3 12;stroke-linecap:round;opacity:.85;animation:flow 1.35s linear infinite}
+      .pulse{animation:pulse 1.7s ease-in-out infinite}
+      .dot{filter:none}
+      .number{font-size:8px;font-weight:900;fill:#09110d;text-anchor:middle;dominant-baseline:middle}
+      @keyframes flow{to{stroke-dashoffset:-42}}
+      @keyframes pulse{50%{opacity:.32}}
+      @media(prefers-reduced-motion:reduce){.flow,.flowGold,.pulse{animation:none}.flow,.flowGold{stroke-dashoffset:0}}
+    </style>
+  </defs>
+
+  <rect x="1" y="1" width="1198" height="798" rx="24" fill="#080d0a" stroke="#25382c"/>
+  <path d="M2 26Q2 2 26 2H1174Q1198 2 1198 26V104H2Z" fill="#090e0b"/>
+  <text x="40" y="38" class="title">KRIKBUZZ / LIVE MATCH FLOW</text>
+  <text x="40" y="58" class="subtitle">FAN + SIMULATOR + ADMIN · SEQUENCED BALLS · RECONNECT-SAFE SCORECARD</text>
+  <circle cx="1030" cy="32" r="4" fill="#13d778" class="pulse"/>
+  <text x="1042" y="35" class="headGreen">LIVE PIPELINE</text>
+  <text x="1042" y="52" class="tiny">demo · one delivery / ~3 sec</text>
+
+  <rect x="40" y="76" width="350" height="54" rx="14" class="actor"/>
+  <text x="58" y="97" class="headGreen">01 / FAN</text>
+  <text x="58" y="116" class="copy">Watch · reconnect · predict · chat · Ask</text>
+  <rect x="410" y="76" width="350" height="54" rx="14" class="actor"/>
+  <text x="428" y="97" class="headSoft">02 / SIMULATOR</text>
+  <text x="428" y="116" class="copy">Creates demo delivery · transaction · after-commit event</text>
+  <rect x="780" y="76" width="380" height="54" rx="14" class="actorGold"/>
+  <text x="798" y="97" class="headGold">03 / ADMIN</text>
+  <text x="798" y="116" class="copy">JWT role · inspect match · optional 1–20 ball simulation</text>
+
+  <text x="40" y="161" class="eyebrow">BALL LIFECYCLE / THE SAME SEQUENCE DRIVES SCORE + COMMENTARY</text>
+
+  <rect x="40" y="178" width="190" height="78" rx="13" class="state"/>
+  <text x="58" y="205" class="label">BALL CREATED</text>
+  <text x="58" y="225" class="copy">match · cycle · innings</text>
+  <text x="58" y="241" class="copy">over · runs · wicket</text>
+
+  <rect x="276" y="178" width="190" height="78" rx="13" class="state"/>
+  <text x="294" y="205" class="label">COMMITTED</text>
+  <text x="294" y="225" class="copy">PostgreSQL row</text>
+  <text x="294" y="241" class="copy">unique increasing `seq`</text>
+
+  <rect x="512" y="178" width="190" height="78" rx="13" class="state"/>
+  <text x="530" y="205" class="label">PUBLISHED</text>
+  <text x="530" y="225" class="copy">after transaction commit</text>
+  <text x="530" y="241" class="copy">local or Redis fan-out</text>
+
+  <rect x="748" y="178" width="190" height="78" rx="13" class="state"/>
+  <text x="766" y="205" class="label">ORDERED WS</text>
+  <text x="766" y="225" class="copy">`type: ball` + `seq`</text>
+  <text x="766" y="241" class="copy">every connected fan</text>
+
+  <rect x="984" y="178" width="176" height="78" rx="13" class="stateGold"/>
+  <text x="1002" y="205" class="label">FAN SCREEN</text>
+  <text x="1002" y="225" class="copy">score + ball-by-ball</text>
+  <text x="1002" y="241" class="copy">same live ball state</text>
+
+  <path d="M230 217H272" class="arrow"/><path d="M466 217H508" class="arrow"/><path d="M702 217H744" class="arrow"/><path d="M938 217H980" class="arrow"/>
+  <path d="M230 217H272" class="flow"/><path d="M466 217H508" class="flow"/><path d="M702 217H744" class="flow"/><path d="M938 217H980" class="flow"/>
+  <circle r="3.5" fill="#13d778" class="dot"><animateMotion dur="2.2s" repeatCount="indefinite" path="M230 217H272"/></circle>
+  <circle r="3.5" fill="#13d778" class="dot"><animateMotion dur="2.2s" begin="-.55s" repeatCount="indefinite" path="M466 217H508"/></circle>
+  <circle r="3.5" fill="#13d778" class="dot"><animateMotion dur="2.2s" begin="-1.1s" repeatCount="indefinite" path="M702 217H744"/></circle>
+  <circle r="3.5" fill="#13d778" class="dot"><animateMotion dur="2.2s" begin="-1.65s" repeatCount="indefinite" path="M938 217H980"/></circle>
+
+  <path d="M371 256V286H843V260" class="arrowMuted"/>
+  <path d="M371 256V286H843V260" class="flowGold"/>
+  <circle r="3.5" fill="#d5a447" class="dot"><animateMotion dur="4s" repeatCount="indefinite" path="M371 256V286H843V260"/></circle>
+  <rect x="478" y="272" width="268" height="22" rx="11" fill="#0b100c" stroke="#4a412a"/>
+  <text x="612" y="287" text-anchor="middle" class="tiny" fill="#d5a447">RECONNECT: `since=lastSeq` → REPLAY → BUFFER → LIVE</text>
+
+  <text x="40" y="329" class="eyebrow">DOWNSTREAM FEATURES / ASYNC WORK NEVER BLOCKS THE BALL COMMIT</text>
+
+  <rect x="40" y="347" width="270" height="140" rx="13" class="panelGreen"/>
+  <text x="58" y="374" class="headGreen">AI COMMENTARY + SUMMARY</text>
+  <text x="58" y="400" class="copy">Persisted ball facts → async Groq</text>
+  <text x="58" y="420" class="copy">One-line commentary; innings end →</text>
+  <text x="58" y="440" class="copy">3 highlights or factual fallback</text>
+  <text x="58" y="469" class="tiny">Not on the realtime transaction path.</text>
+
+  <rect x="330" y="347" width="270" height="140" rx="13" class="panel"/>
+  <text x="348" y="374" class="headSoft">PREDICTION → LEADERBOARD</text>
+  <text x="348" y="400" class="copy">Pick before over starts · one per fan</text>
+  <text x="348" y="420" class="copy">Correct bucket: 10 · adjacent: 3</text>
+  <text x="348" y="440" class="copy">Score when over completes</text>
+  <text x="348" y="469" class="tiny">0–5 · 6–10 · 11+</text>
+
+  <rect x="620" y="347" width="270" height="140" rx="13" class="panelGold"/>
+  <text x="638" y="374" class="headGold">FAN CHAT</text>
+  <text x="638" y="400" class="copy">5 messages / 10 seconds</text>
+  <text x="638" y="420" class="copy">Moderation block → HTTP 422</text>
+  <text x="638" y="440" class="copy">Persist → WebSocket + optional Kafka</text>
+  <text x="638" y="469" class="tiny">Chat stays separate from ball replay.</text>
+
+  <rect x="910" y="347" width="250" height="140" rx="13" class="panel"/>
+  <text x="928" y="374" class="headSoft">ASK THE MATCH</text>
+  <text x="928" y="400" class="copy">Question → stored facts → model</text>
+  <text x="928" y="420" class="copy">Validate numeric claims</text>
+  <text x="928" y="440" class="copy">Grounded answer or refusal</text>
+  <text x="928" y="469" class="tiny">Never use the model as score storage.</text>
+
+  <path d="M607 256V317H175V343" class="arrowMuted"/>
+  <path d="M607 256V317H465V343" class="arrowMuted"/>
+  <path d="M607 256V317H755V343" class="arrowMuted"/>
+  <path d="M607 256V317H1035V343" class="arrowMuted"/>
+  <path d="M607 256V317H175V343" class="flowGold"/>
+  <circle r="3" fill="#d5a447" class="dot"><animateMotion dur="4.6s" repeatCount="indefinite" path="M607 256V317H175V343"/></circle>
+
+  <text x="40" y="522" class="eyebrow">ENGINEERING GUARANTEES</text>
+  <rect x="40" y="538" width="1120" height="76" rx="13" class="panel"/>
+  <line x1="320" y1="550" x2="320" y2="602" class="rule"/><line x1="600" y1="550" x2="600" y2="602" class="rule"/><line x1="880" y1="550" x2="880" y2="602" class="rule"/>
+  <text x="60" y="562" class="headGreen">AUTH + ROLES</text><text x="60" y="587" class="tiny">JWT · ADMIN enforced server-side</text>
+  <text x="340" y="562" class="headSoft">SEQUENCE + REPLAY</text><text x="340" y="587" class="tiny">ordered seq · gap recovery · buffer during replay</text>
+  <text x="620" y="562" class="headGold">CHAT GUARDRAILS</text><text x="620" y="587" class="tiny">5 / 10 s · 422 blocked · 429 throttled</text>
+  <text x="900" y="562" class="headSoft">CYCLE RETENTION</text><text x="900" y="587" class="tiny">prune old cycle only after both innings summaries</text>
+
+  <rect x="40" y="637" width="1120" height="125" rx="15" fill="#090f0b" stroke="#263a2d"/>
+  <text x="60" y="662" class="headGold">DATA + OPTIONAL INFRA / WHAT STORES OR CARRIES EACH EVENT</text>
+  <text x="1138" y="662" text-anchor="end" class="tiny">ONE SOURCE OF TRUTH · MULTIPLE DELIVERY PATHS</text>
+
+  <rect x="60" y="680" width="260" height="60" rx="11" class="actor"/>
+  <text x="76" y="702" class="headGreen">POSTGRESQL</text><text x="76" y="722" class="tiny">users · balls · picks · chat · summaries</text>
+  <rect x="338" y="680" width="260" height="60" rx="11" class="actor"/>
+  <text x="354" y="702" class="headSoft">REDIS · OPTIONAL</text><text x="354" y="722" class="tiny">cross-node pub/sub · locks · shared limit</text>
+  <rect x="616" y="680" width="260" height="60" rx="11" class="actor"/>
+  <text x="632" y="702" class="headGold">KAFKA · OPTIONAL</text><text x="632" y="722" class="tiny">accepted public-chat events only</text>
+  <rect x="894" y="680" width="246" height="60" rx="11" class="actorGold"/>
+  <text x="910" y="702" class="headGold">GROQ + WEB PUSH</text><text x="910" y="722" class="tiny">grounded AI · VAPID wicket alerts</text>
+
+  <text x="40" y="783" class="tiny">TARGET: 50 CLIENTS / &lt;1 s MUST BE MEASURED · 100k FAN CAPACITY IS NOT CLAIMED</text>
+  <text x="1160" y="783" text-anchor="end" class="tiny">KRikBUZZ LIVE / ARCHITECTURE</text>
+</svg>
