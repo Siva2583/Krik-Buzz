@@ -46,35 +46,40 @@ export default function App() {
   const [auth, setAuth] = useState({ name: '', email: '', password: '' });
   const [compactScore, setCompactScore] = useState(false);
   const lastSeqRef = useRef(Math.max(0, ...(initialSnapshot?.balls || []).map(ball => ball.seq || 0)));
+  const initialFullSyncRef = useRef(true);
+  const newestLiveSeqRef = useRef(0);
   const chatListRef = useRef(null);
   const chatPinnedRef = useRef(true);
 
   const refresh = useCallback(async () => {
     try {
       const cursor = lastSeqRef.current;
+      const fullSync = initialFullSyncRef.current;
+      initialFullSyncRef.current = false;
       const [m, b, l, c, s] = await Promise.all([
         api(`/api/matches/${MATCH}`),
-        api(`/api/matches/${MATCH}/balls?since=${cursor}`),
+        api(`/api/matches/${MATCH}/balls?since=${fullSync ? 0 : cursor}`),
         api(`/api/matches/${MATCH}/leaderboard`),
         api(`/api/matches/${MATCH}/chat`),
         api(`/api/matches/${MATCH}/summaries`)
       ]);
       let allBalls = b.balls || [];
-      let replaceBallHistory = false;
-      if (cursor > 0 && allBalls.length === 0) {
+      let replaceBallHistory = fullSync;
+      if (!fullSync && cursor > 0 && allBalls.length === 0) {
         const replay = await api(`/api/matches/${MATCH}/balls?since=0`);
         const fullHistory = replay.balls || [];
         const serverMaxSeq = fullHistory.reduce((max, ball) => Math.max(max, ball.seq || 0), 0);
         if (serverMaxSeq < cursor) {
           allBalls = fullHistory;
           replaceBallHistory = true;
-          lastSeqRef.current = serverMaxSeq;
+          lastSeqRef.current = Math.max(serverMaxSeq, newestLiveSeqRef.current);
         }
       }
       const allChat = c.messages || [];
       setMatch(m);
       setBalls(old => replaceBallHistory ? allBalls : mergeOrderedBalls(old, allBalls));
-      if (!replaceBallHistory) lastSeqRef.current = Math.max(lastSeqRef.current, allBalls.reduce((max, ball) => Math.max(max, ball.seq), 0));
+      if (replaceBallHistory) lastSeqRef.current = Math.max(newestLiveSeqRef.current, allBalls.reduce((max, ball) => Math.max(max, ball.seq || 0), 0));
+      else lastSeqRef.current = Math.max(lastSeqRef.current, allBalls.reduce((max, ball) => Math.max(max, ball.seq || 0), 0));
       setLeaderboard(l.entries || []);
       setSummaries(s.summaries || []);
       setChat(old => {
@@ -89,6 +94,7 @@ export default function App() {
       setLoadError('');
       setLoaded(true);
     } catch (error) {
+      initialFullSyncRef.current = true;
       try {
         const cached = JSON.parse(localStorage.getItem('krikbuzz.offline.snapshot') || 'null');
         if (cached) {
@@ -141,6 +147,7 @@ export default function App() {
     const pendingBalls = new Map();
     const mergeBallFrames = records => {
       setBalls(old => mergeOrderedBalls(old, records));
+      newestLiveSeqRef.current = Math.max(newestLiveSeqRef.current, ...records.map(ball => ball.seq || 0));
       lastSeqRef.current = Math.max(lastSeqRef.current, ...records.map(ball => ball.seq || 0));
       records.forEach(cacheBallFrame);
     };
