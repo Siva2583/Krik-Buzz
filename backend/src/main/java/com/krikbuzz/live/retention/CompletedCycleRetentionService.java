@@ -2,7 +2,6 @@ package com.krikbuzz.live.retention;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
@@ -21,27 +20,33 @@ public class CompletedCycleRetentionService {
     private static final int CHAT_DELETE_BATCH_SIZE = 500;
 
     private final JdbcTemplate jdbc;
-    private final int retentionHours;
 
-    public CompletedCycleRetentionService(
-            JdbcTemplate jdbc,
-            @Value("${app.retention.hours:8}") int retentionHours) {
-        if (retentionHours < 1) {
-            throw new IllegalArgumentException("app.retention.hours must be at least 1");
-        }
+    public CompletedCycleRetentionService(JdbcTemplate jdbc) {
         this.jdbc = jdbc;
-        this.retentionHours = retentionHours;
     }
 
     @Scheduled(fixedDelay = 60_000, initialDelay = 60_000)
     @Transactional
-    public void pruneExpiredMatchData() {
-        Instant cutoff = Instant.now().minus(retentionHours, ChronoUnit.HOURS);
+    public void pruneCompletedCycles() {
+        Instant cutoff = Instant.now().minus(8, ChronoUnit.HOURS);
 
-        int deletedChat = deleteOldChatBatch(cutoff);
+        int deletedChat = jdbc.update(
+                """
+                DELETE FROM chat_messages
+                WHERE id IN (
+                    SELECT id
+                    FROM chat_messages
+                    WHERE created_at < ?
+                    ORDER BY created_at
+                    LIMIT ?
+                )
+                """,
+                cutoff,
+                CHAT_DELETE_BATCH_SIZE
+        );
+
         if (deletedChat > 0) {
-            log.info("Deleted {} chat messages older than {} hours",
-                    deletedChat, retentionHours);
+            log.info("Deleted {} chat messages older than 8 hours", deletedChat);
         }
 
         Integer activeCycle = jdbc.queryForObject(
@@ -54,7 +59,7 @@ public class CompletedCycleRetentionService {
             return;
         }
 
-        List<Integer> eligibleCycles = jdbc.queryForList(
+        List<Integer> completedCycles = jdbc.queryForList(
                 """
                 SELECT s.cycle
                 FROM innings_summaries s
@@ -65,20 +70,18 @@ public class CompletedCycleRetentionService {
                    AND (
                        SELECT MAX(b.created_at)
                        FROM balls b
-                       WHERE b.match_id = ?
+                       WHERE b.match_id = s.match_id
                          AND b.cycle = s.cycle
-                   ) < ?
+                   ) < CURRENT_TIMESTAMP - INTERVAL '8 hours'
                 ORDER BY s.cycle
                 LIMIT 1
                 """,
                 Integer.class,
                 MATCH_ID,
-                activeCycle,
-                MATCH_ID,
-                cutoff
+                activeCycle
         );
 
-        for (Integer cycle : eligibleCycles) {
+        for (Integer cycle : completedCycles) {
             int predictions = jdbc.update(
                     "DELETE FROM predictions WHERE match_id = ? AND cycle = ?",
                     MATCH_ID,
@@ -99,25 +102,11 @@ public class CompletedCycleRetentionService {
 
             log.info(
                     "Pruned completed cycle {}: {} balls, {} predictions, {} summaries",
-                    cycle, balls, predictions, summaries
+                    cycle,
+                    balls,
+                    predictions,
+                    summaries
             );
         }
-    }
-
-    private int deleteOldChatBatch(Instant cutoff) {
-        return jdbc.update(
-                """
-                DELETE FROM chat_messages
-                WHERE id IN (
-                    SELECT id
-                    FROM chat_messages
-                    WHERE created_at < ?
-                    ORDER BY created_at
-                    LIMIT ?
-                )
-                """,
-                cutoff,
-                CHAT_DELETE_BATCH_SIZE
-        );
     }
 }
